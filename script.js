@@ -39,6 +39,9 @@ function element(tag, className, text) {
   return el;
 }
 
+// Konunun ilk görseli: varsa boyalı atlas görseli
+const ilkGorsel = i => chapters[i].find(x => records[x].boyali) ?? chapters[i][0];
+
 function setCilt(no) {
   cilt = atlasCiltler.find(c => c.no === no);
   topics = cilt.bolumler;
@@ -84,7 +87,7 @@ function buildCiltTabs() {
     const b = element("button", "cilt-tab");
     b.setAttribute("role", "tab");
     b.append(element("b", "", pad(c.no)), element("span", "", c.ad));
-    b.title = c.ad + " · " + c.bolumler.reduce((s, x) => s + x.levha, 0) + " levha";
+    b.title = c.ad + " · " + c.bolumler.reduce((s, x) => s + x.levha, 0) + " görsel";
     b.onclick = () => switchCilt(c.no);
     nav.append(b);
     ciltButtons.push(b);
@@ -92,8 +95,8 @@ function buildCiltTabs() {
 }
 
 function buildIndex() {
-  byId("totals").textContent = atlasCiltler.length + " cilt  /  " + BOLUM_SAYISI + " konu  /  " + ALL + " levha";
-  byId("imzaSayi").textContent = "DAHİLİYE · " + atlasCiltler.length + " CİLT · " + BOLUM_SAYISI + " KONU · " + ALL + " LEVHA";
+  byId("totals").textContent = atlasCiltler.length + " cilt  /  " + BOLUM_SAYISI + " konu  /  " + ALL + " görsel";
+  byId("imzaSayi").textContent = "DAHİLİYE · " + atlasCiltler.length + " CİLT · " + BOLUM_SAYISI + " KONU · " + ALL + " GÖRSEL";
   const list = byId("indexList");
   atlasCiltler.forEach(c => {
     const head = element("h3", "index-cilt");
@@ -108,13 +111,13 @@ function buildIndex() {
       thumbnail.loading = "lazy";
       thumbnail.src = mini(first);
       const label = element("span", "", t.ad);
-      label.append(element("small", "", t.levha + " levha"));
+      label.append(element("small", "", t.levha + " görsel"));
       button.append(element("b", "", pad(i + 1)), thumbnail, label);
       button.title = t.tam;
       button.addEventListener("click", () => {
         indexDialog.close();
         if (cilt.no !== c.no) switchCilt(c.no, i);
-        else go(chapters[i][0]);
+        else go(ilkGorsel(i));
       });
       grid.append(button);
       indexButtons.set(t.kod, button);
@@ -177,14 +180,14 @@ function updateSelection(next) {
     populateStrip(byId("strip"));
   }
   const paired = held !== null && held !== current;
-  byId("plateNo").textContent = "LEVHA " + pad(current + 1) + " / " + total;
+  byId("plateNo").textContent = "GÖRSEL " + pad(current + 1) + " / " + total;
   setPreview(record);
   byId("preview").alt = record.baslik;
   byId("previewId").textContent = paired ? "L." + pad(current + 1) : record.baslik;
-  byId("specimen").setAttribute("aria-label", record.baslik + " · " + (paired ? "Birlikte oku" : "Levhayı aç"));
+  byId("specimen").setAttribute("aria-label", record.baslik + " · " + (paired ? "Birlikte oku" : "Görseli aç"));
   byId("lightbox").classList.toggle("paired", paired);
   byId("pinnedCard").hidden = !paired;
-  byId("read").firstChild.textContent = paired ? "Birlikte oku " : "Levhayı aç ";
+  byId("read").firstChild.textContent = paired ? "Birlikte oku " : "Görseli aç ";
   byId("pinLabel").textContent = held !== null ? "Pimi çıkar" : "Sabitle";
   byId("pin").setAttribute("aria-pressed", String(held !== null));
   byId("pin").title = held !== null ? "Sabit levhayı bırak" : "Karşılaştırmak için bu levhayı sabitle";
@@ -211,8 +214,6 @@ function paint() {
     const {item, leaf} = leaves[i];
     item.style.transform = "rotateZ(" + degrees.toFixed(2) + "deg)";
     leaf.style.opacity = (1 - (c + 1) * .245).toFixed(3);
-    // Arkadaki levhaları çizme: yüzlerce levhada akıcılık için
-    item.style.visibility = c > .55 ? "hidden" : "visible";
   }
 }
 
@@ -282,7 +283,7 @@ async function switchCilt(no, topicIndex = 0) {
   document.body.classList.add("switching");
   setCilt(no);
   layout();
-  const ilk = chapters[topicIndex][0];
+  const ilk = ilkGorsel(topicIndex);
   angle = target = ilk;
   updateSelection(ilk);
   await Promise.race([
@@ -414,8 +415,8 @@ function bindControls() {
     indexDialog.showModal();
     indexButtons.get(topics[chapter].kod)?.scrollIntoView({block: "center"});
   };
-  byId("prevTopic").onclick = () => go(chapters[wrap(chapter - 1, topics.length)][0]);
-  byId("nextTopic").onclick = () => go(chapters[wrap(chapter + 1, topics.length)][0]);
+  byId("prevTopic").onclick = () => go(ilkGorsel(wrap(chapter - 1, topics.length)));
+  byId("nextTopic").onclick = () => go(ilkGorsel(wrap(chapter + 1, topics.length)));
   byId("prevPlate").onclick = () => turnPage(-1);
   byId("nextPlate").onclick = () => turnPage(1);
   document.querySelectorAll("[data-close]").forEach(btn => { btn.onclick = () => btn.closest("dialog").close(); });
@@ -492,7 +493,8 @@ async function initialize() {
   buildCiltTabs();
   buildIndex();
   setCilt(1);
-  updateSelection(0);
+  angle = target = ilkGorsel(0);
+  updateSelection(ilkGorsel(0));
   bindControls();
   bindMotion();
   layout();

@@ -161,3 +161,9 @@ h1{margin:20px 0 30px}
 .reading p{color:#C9D3DC}
 @media(max-width:1050px){.index-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:768px){.ciltler{padding-top:10px}.cilt-tab{font-size:12px;padding:5px 11px 5px 6px}.cilt-ad{margin:8px 0 0;grid-column:1/-1;font-size:11px}h1{margin:12px 0 0}.strip .thumb{flex-basis:42vw}.reader-strip{width:100%}.index-grid{grid-template-columns:1fr}}
+
+/* Berk düzeltmeleri, 9 Ara */
+.mast::after{background:#3A5368;height:1px;opacity:1}
+.mark{width:34px;height:34px;transform:none;display:inline-flex}.mark svg{display:block}
+h1 em{display:inline-block;padding-right:.14em;margin-right:-.14em}
+@media(max-width:768px){.mark{transform:scale(.85)}}
