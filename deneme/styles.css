@@ -351,3 +351,14 @@ h1 em{display:inline-block;padding-right:.14em;margin-right:-.14em}
 .anlatim strong{color:var(--ink);font-weight:700}
 .anlatim em{font-style:normal;color:var(--ink);background:linear-gradient(transparent 62%,#1EBCFF40 62%)}
 @media(max-width:767px){.anlatim{padding:12px 14px 4px;margin-top:12px}.anlatim-ust h4{font-size:15px}.anlatim li{font-size:13px;line-height:1.5}.anlatim li ul li{font-size:12.5px}}
+/* Nokta atışı not */
+.anlatim{padding:14px 18px 10px}
+.anlatim-etiket{display:block;font:500 11px var(--mono);letter-spacing:.1em;color:var(--accent);margin-bottom:8px}
+.anlatim li{font-size:15px}
+.sina{border-top:1px dashed #2E4659;margin-top:6px;padding-top:10px}
+.sina-soru{font-size:14.5px;line-height:1.5;color:#C9D3DC;margin:0 0 8px}
+.sina-soru b{font:500 11px var(--mono);letter-spacing:.08em;color:var(--blue);margin-right:6px;text-transform:uppercase}
+.sina-ac{font:500 12px var(--mono);color:var(--blue);border:1px solid #2E4659;border-radius:20px;padding:6px 12px;min-height:34px}
+.sina-ac:hover{border-color:var(--blue)}
+.sina-cevap{margin:10px 0 2px;font-size:14.5px;line-height:1.5;color:var(--ink);padding-left:10px;border-left:2px solid var(--accent)}
+@media(max-width:767px){.anlatim li,.sina-soru,.sina-cevap{font-size:13px}}
