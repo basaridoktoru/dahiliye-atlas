@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0C1F2D">
+  <title>Dahiliye Atlası · Deneme</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%230C1F2D'/%3E%3Ccircle cx='20' cy='20' r='15' fill='none' stroke='%231EBCFF' stroke-width='2'/%3E%3Cellipse cx='20' cy='20' rx='15' ry='6' transform='rotate(-24 20 20)' fill='none' stroke='%23E9E4DB'/%3E%3Ccircle cx='30' cy='13' r='3' fill='%23FF971F'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@400;500;700&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script>window.ATLAS_ASSET="../";</script>
+  <script defer src="../atlas-data.js"></script>
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wordmark"><span class="mark" aria-hidden="true"><svg viewBox="0 0 40 40" width="34" height="34"><defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1EBCFF"/><stop offset="1" stop-color="#FF971F"/></linearGradient></defs><circle cx="20" cy="20" r="15.5" fill="none" stroke="url(#mg)" stroke-width="2"/><ellipse cx="20" cy="20" rx="15.5" ry="6" fill="none" stroke="#E9E4DB" stroke-opacity=".55" stroke-width="1.2" transform="rotate(-24 20 20)"/><ellipse cx="20" cy="20" rx="6.5" ry="15.5" fill="none" stroke="#E9E4DB" stroke-opacity=".3" stroke-width="1"/><rect x="25.5" y="9" width="7" height="5" rx=".8" fill="#FF971F" transform="rotate(-24 29 11.5)"/><circle cx="20" cy="20" r="2.2" fill="#1EBCFF"/></svg></span><span class="ad">İNCİDAĞI<small>Tıp Çalışma Materyalleri</small></span></div>
+    <div class="mast-right"><span class="totals" id="totals"></span><div class="ara-kutu"><input id="ara" type="search" placeholder="Görsel ara" autocomplete="off" aria-label="Görsel ara" role="combobox" aria-controls="araSonuc"><div class="ara-sonuc" id="araSonuc" role="listbox" hidden></div></div><button class="index-button" id="openIndex"><span class="list-icon" aria-hidden="true">☷</span> Konu dizini</button></div>
+  </header>
+  <nav class="ciltler" aria-label="Ciltler"><div class="cilt-tabs" id="ciltTabs" role="tablist"></div></nav>
+  <main>
+    <section class="exhibit" aria-labelledby="atlasTitle">
+      <div class="editorial">
+        <div class="kicker"><span class="dash"></span> <span id="ciltNo"></span></div>
+        <h1 id="atlasTitle">Dahiliye<br><em>Atlası</em></h1>
+        <div class="cilt-ad" id="ciltAd"></div>
+        <div class="selection">
+          <div class="kicker secondary" id="topicNo"></div>
+          <h2 id="topicTitle"></h2>
+          <div class="actions"><button class="read" id="read">Görseli aç <span aria-hidden="true">↗</span></button>
+          <button class="pin" id="pin" aria-pressed="false" hidden><span class="pin-icon" aria-hidden="true"></span><span id="pinLabel">Sabitle</span></button></div>
+        </div>
+      </div>
+      <div class="instrument" id="instrument" aria-label="Döner atlas halkası">
+        <div class="instrument-meta"><span>ATLAS HALKASI</span><span id="plateNo"></span></div>
+        <div class="stage" id="stage">
+          <div class="axis axis-x"></div><div class="axis axis-y"></div>
+          <div class="space"><div class="ring-plane" id="ringPlane"><div class="rotor" id="rotor">
+            <div id="gallery" class="gallery" aria-hidden="true"></div>
+            <svg id="dial" class="dial" aria-hidden="true"></svg>
+          </div></div></div>
+          <div class="lightbox" id="lightbox">
+            <button class="specimen pinned" id="pinnedCard" hidden aria-label="Sabit görseli bırak"><img id="pinnedImg" alt=""><small id="pinnedId"></small></button>
+            <button class="specimen" id="specimen" aria-label="Seçili görseli aç"><img id="preview" alt=""><small id="previewId"></small></button>
+          </div>
+        </div>
+        <div class="legend"><span class="cross" aria-hidden="true">+</span><span id="legend">Çevirmek için kaydır veya sürükle</span><span class="cross" aria-hidden="true">+</span></div>
+      </div>
+    </section>
+    <section class="folio" aria-labelledby="folioTitle">
+      <div class="folio-heading"><div class="folio-label"><span class="serial" id="folioNo"></span><h2 id="folioTitle"></h2></div>
+      <div class="topic-controls"><button id="prevTopic" aria-label="Önceki konu">←</button><span id="topicCount"></span><button id="nextTopic" aria-label="Sonraki konu">→</button></div></div>
+      <div class="strip" id="strip"></div>
+    </section>
+  </main>
+  <footer class="imza"><span>İNCİDAĞI TIP ÇALIŞMA MATERYALLERİ</span><span id="imzaSayi"></span></footer>
+  <dialog id="indexDialog" aria-labelledby="indexTitle">
+    <div class="dialog-top"><h2 id="indexTitle">Konu dizini</h2><button class="close" aria-label="Dizini kapat" data-close>×</button></div>
+    <div class="index-list" id="indexList"></div>
+  </dialog>
+  <dialog id="reader" aria-labelledby="readerTitle">
+    <div class="reader-head"><div><div class="kicker">İNCİDAĞI</div><h2 id="readerTitle">Görsel</h2></div>
+      <div class="reader-strip" id="readerStrip" role="group" aria-label="Konu görselleri"></div>
+      <button class="close" aria-label="Okumayı kapat" data-close autofocus>×</button></div>
+    <div class="reading" id="reading"></div>
+    <div class="reader-foot"><button id="prevPlate">← Önceki görsel</button><span id="readerNo"></span><button id="nextPlate">Sonraki görsel →</button></div>
+  </dialog>
+  <div class="cursor" id="cursor" aria-hidden="true"></div>
+  <div class="grup-etiket" id="grupEtiket" aria-hidden="true"><b></b><small></small></div>
+  <div class="loader" role="status"><span>İNCİDAĞI</span><small>Atlas açılıyor</small></div>
+  <p class="sr-only" role="status" id="status"></p>
+</body>
+</html>
+
