@@ -22,7 +22,7 @@ let cilt = null;          // atlasCiltler öğesi
 let records = [];         // bu cildin levhaları, bölüm sırasıyla
 let topics = [];          // bu cildin bölümleri
 let chapters = [];        // bölüm başına records indeksleri
-let total = 0, step = 0, slots = [];
+let total = 0, step = 0, slots = [], groupOf = [];
 let leaves = [];
 const indexButtons = new Map();   // kod -> düğme
 const ciltButtons = [];
@@ -49,11 +49,20 @@ function setCilt(no) {
   chapters = topics.map(t => records.flatMap((r, i) => r.kod === t.kod ? [i] : []));
   total = records.length;
   step = 360 / total;
-  slots = chapters.flatMap(group => {
-    const middle = (group[0] + group[group.length - 1]) / 2;
-    return group.map(index => middle + (index - middle) * .84);
+  // Konu grupları arasına boşluk: her grup kendi yayında, gruplar arasında GAP kadar ara
+  const GAP = Math.max(2.2, total / 60);
+  const raw = [];
+  let pos = 0;
+  chapters.forEach((group, g) => {
+    if (g) pos += GAP;
+    group.forEach(() => { raw.push(pos); pos += 1; });
   });
+  const span = pos + GAP;
+  slots = raw.map(p => p * total / span);
+  groupOf = new Array(total);
+  chapters.forEach((group, g) => group.forEach(i => { groupOf[i] = g; }));
   held = null; hovered = null; chapter = -1; current = 0;
+  gallery.classList.remove("grup-acik"); byId("grupEtiket")?.classList.remove("on");
   angle = target = 0;
   ciltButtons.forEach((b, i) => b.setAttribute("aria-selected", String(i + 1 === no)));
   byId("ciltNo").textContent = "CİLT " + pad(no) + " / " + pad(atlasCiltler.length);
@@ -234,8 +243,22 @@ function hitAt(x, y) {
 function setHover(index) {
   if (hovered === index) return;
   if (hovered !== null) leaves[hovered]?.item.classList.remove("hovered");
+  const oldGroup = hovered === null ? null : groupOf[hovered];
   hovered = index;
+  const newGroup = hovered === null ? null : groupOf[hovered];
   if (hovered !== null) leaves[hovered].item.classList.add("hovered");
+  if (oldGroup !== newGroup) {
+    if (oldGroup !== null) chapters[oldGroup]?.forEach(i => leaves[i]?.item.classList.remove("grup"));
+    if (newGroup !== null) chapters[newGroup].forEach(i => leaves[i].item.classList.add("grup"));
+    gallery.classList.toggle("grup-acik", newGroup !== null);
+  }
+  const tag = byId("grupEtiket");
+  if (newGroup === null) tag.classList.remove("on");
+  else {
+    tag.firstChild.textContent = topics[newGroup].ad;
+    tag.lastChild.textContent = topics[newGroup].levha + " görsel";
+    tag.classList.add("on");
+  }
 }
 
 function animate(time) {
@@ -451,6 +474,7 @@ function bindMotion() {
       setHover(null);
     } else if (e.pointerType === "mouse") {
       pointer = {x:e.clientX, y:e.clientY};
+      byId("grupEtiket").style.transform = "translate3d(" + (e.clientX + 16) + "px," + (e.clientY + 18) + "px,0)";
       const rect = stage.getBoundingClientRect();
       pan = (0.5 - (e.clientX - rect.left) / rect.width) * 3;
       tiltOffset = ((e.clientY - rect.top) / rect.height - .5) * 3;
@@ -489,6 +513,63 @@ function bindMotion() {
   document.documentElement.addEventListener("pointerleave", () => document.body.classList.remove("pointer"));
 }
 
+
+// ---- Arama: başlık ve konu adında, Türkçe harf duyarlı ----
+const katla = t => (t || "").toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
+const aramaDizini = atlasRecords.map(r => katla(r.baslik + " " + r.konu + " " + r.bolum));
+async function kaydaGit(rec) {
+  if (cilt.no !== rec.cilt) {
+    const c = atlasCiltler.find(x => x.no === rec.cilt);
+    await switchCilt(rec.cilt, c.bolumler.findIndex(b => b.kod === rec.kod));
+  }
+  go(records.indexOf(rec));
+}
+function bindSearch() {
+  const box = byId("ara"), list = byId("araSonuc");
+  let secili = -1, sonuc = [];
+  const ciz = () => {
+    const q = katla(box.value.trim());
+    if (q.length < 2) { list.hidden = true; list.replaceChildren(); sonuc = []; return; }
+    const parca = q.split(/\s+/);
+    sonuc = [];
+    const puan = r => { const b = katla(r.baslik), k = katla(r.konu); return parca.reduce((s, p) => s + (b.startsWith(p) ? 4 : b.includes(p) ? 3 : k.includes(p) ? 1 : 0), 0); };
+    for (let i = 0; i < atlasRecords.length; i++)
+      if (parca.every(p => aramaDizini[i].includes(p))) sonuc.push(atlasRecords[i]);
+    sonuc = sonuc.map((r, i) => [puan(r), i, r]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 14).map(x => x[2]);
+    secili = sonuc.length ? 0 : -1;
+    const frag = document.createDocumentFragment();
+    sonuc.forEach((r, i) => {
+      const b = element("button", "ara-oge");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(i === secili));
+      const img = element("img"); img.alt = ""; img.loading = "lazy"; img.src = mini(r);
+      const t = element("span", "", r.baslik);
+      t.append(element("small", "", "Cilt " + pad(r.cilt) + " · " + r.konu));
+      b.append(img, t);
+      b.onmousedown = e => e.preventDefault();
+      b.onclick = () => { list.hidden = true; box.blur(); kaydaGit(r); };
+      frag.append(b);
+    });
+    if (!sonuc.length) frag.append(element("div", "ara-bos", "Sonuç yok"));
+    list.replaceChildren(frag);
+    list.hidden = false;
+  };
+  box.addEventListener("input", ciz);
+  box.addEventListener("focus", ciz);
+  box.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 120));
+  box.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!sonuc.length) return;
+      secili = wrap(secili + (e.key === "ArrowDown" ? 1 : -1), sonuc.length);
+      [...list.children].forEach((c, i) => c.setAttribute("aria-selected", String(i === secili)));
+      list.children[secili]?.scrollIntoView({block: "nearest"});
+    } else if (e.key === "Enter" && secili >= 0) {
+      list.hidden = true; box.blur(); kaydaGit(sonuc[secili]);
+    } else if (e.key === "Escape") { box.value = ""; ciz(); box.blur(); }
+    e.stopPropagation();
+  });
+}
 async function initialize() {
   buildCiltTabs();
   buildIndex();
@@ -497,6 +578,7 @@ async function initialize() {
   updateSelection(ilkGorsel(0));
   bindControls();
   bindMotion();
+  bindSearch();
   layout();
   new ResizeObserver(layout).observe(stage);
   await Promise.race([

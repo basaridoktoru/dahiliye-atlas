@@ -15,7 +15,7 @@
 <body>
   <header class="mast">
     <div class="wordmark"><span class="mark" aria-hidden="true"><svg viewBox="0 0 40 40" width="34" height="34"><defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1EBCFF"/><stop offset="1" stop-color="#FF971F"/></linearGradient></defs><circle cx="20" cy="20" r="15.5" fill="none" stroke="url(#mg)" stroke-width="2"/><ellipse cx="20" cy="20" rx="15.5" ry="6" fill="none" stroke="#E9E4DB" stroke-opacity=".55" stroke-width="1.2" transform="rotate(-24 20 20)"/><ellipse cx="20" cy="20" rx="6.5" ry="15.5" fill="none" stroke="#E9E4DB" stroke-opacity=".3" stroke-width="1"/><rect x="25.5" y="9" width="7" height="5" rx=".8" fill="#FF971F" transform="rotate(-24 29 11.5)"/><circle cx="20" cy="20" r="2.2" fill="#1EBCFF"/></svg></span><span class="ad">İNCİDAĞI<small>Tıp Çalışma Materyalleri</small></span></div>
-    <div class="mast-right"><span class="totals" id="totals"></span><button class="index-button" id="openIndex"><span class="list-icon" aria-hidden="true">☷</span> Konu dizini</button></div>
+    <div class="mast-right"><span class="totals" id="totals"></span><div class="ara-kutu"><input id="ara" type="search" placeholder="Görsel ara" autocomplete="off" aria-label="Görsel ara" role="combobox" aria-controls="araSonuc"><div class="ara-sonuc" id="araSonuc" role="listbox" hidden></div></div><button class="index-button" id="openIndex"><span class="list-icon" aria-hidden="true">☷</span> Konu dizini</button></div>
   </header>
   <nav class="ciltler" aria-label="Ciltler"><div class="cilt-tabs" id="ciltTabs" role="tablist"></div></nav>
   <main>
@@ -64,6 +64,7 @@
     <div class="reader-foot"><button id="prevPlate">← Önceki görsel</button><span id="readerNo"></span><button id="nextPlate">Sonraki görsel →</button></div>
   </dialog>
   <div class="cursor" id="cursor" aria-hidden="true"></div>
+  <div class="grup-etiket" id="grupEtiket" aria-hidden="true"><b></b><small></small></div>
   <div class="loader" role="status"><span>İNCİDAĞI</span><small>Atlas açılıyor</small></div>
   <p class="sr-only" role="status" id="status"></p>
 </body>
