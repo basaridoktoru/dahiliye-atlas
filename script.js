@@ -9,6 +9,9 @@ const full = row => ASSET + "b/" + row.dosya;
 const mini = row => ASSET + "k/" + row.dosya;
 const stage = byId("stage");
 const gallery = byId("gallery");
+const rotor = byId("rotor");
+const ringPlane = byId("ringPlane");
+const dial = byId("dial");
 const indexDialog = byId("indexDialog");
 const reader = byId("reader");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -24,6 +27,7 @@ let topics = [];          // bu cildin bölümleri
 let chapters = [];        // bölüm başına records indeksleri
 let total = 0, step = 0, slots = [], groupOf = [];
 let leaves = [];
+let slotWidth = 0, dialTopics = [];
 const indexButtons = new Map();   // kod -> düğme
 const ciltButtons = [];
 
@@ -58,6 +62,7 @@ function setCilt(no) {
     group.forEach(() => { raw.push(pos); pos += 1; });
   });
   const span = pos + GAP;
+  slotWidth = total / span;
   slots = raw.map(p => p * total / span);
   groupOf = new Array(total);
   chapters.forEach((group, g) => group.forEach(i => { groupOf[i] = g; }));
@@ -76,6 +81,7 @@ function buildRing() {
   records.forEach((record, i) => {
     const item = element("div", "item");
     item.dataset.index = i;
+    item.style.transform = "rotateZ(" + (180 + slots[i] * step) + "deg)";
     const leaf = element("span", "leaf");
     const image = element("img");
     image.alt = "";
@@ -178,7 +184,9 @@ function updateSelection(next) {
   const record = records[current];
   const topicIndex = topics.findIndex(t => t.kod === record.kod);
   if (chapter !== topicIndex) {
+    dialTopics[chapter]?.classList.remove("selected");
     chapter = topicIndex;
+    dialTopics[chapter]?.classList.add("selected");
     const t = topics[chapter];
     byId("topicNo").textContent = "KONU " + pad(chapter + 1) + " / " + pad(topics.length);
     byId("topicTitle").textContent = t.ad;
@@ -192,21 +200,25 @@ function updateSelection(next) {
   byId("plateNo").textContent = "GÖRSEL " + pad(current + 1) + " / " + total;
   setPreview(record);
   byId("preview").alt = record.baslik;
-  byId("previewId").textContent = paired ? "L." + pad(current + 1) : record.baslik;
+  byId("previewId").textContent = paired ? "G." + pad(current + 1) : record.baslik;
   byId("specimen").setAttribute("aria-label", record.baslik + " · " + (paired ? "Birlikte oku" : "Görseli aç"));
   byId("lightbox").classList.toggle("paired", paired);
   byId("pinnedCard").hidden = !paired;
   byId("read").firstChild.textContent = paired ? "Birlikte oku " : "Görseli aç ";
   byId("pinLabel").textContent = held !== null ? "Pimi çıkar" : "Sabitle";
   byId("pin").setAttribute("aria-pressed", String(held !== null));
-  byId("pin").title = held !== null ? "Sabit levhayı bırak" : "Karşılaştırmak için bu levhayı sabitle";
-  byId("legend").textContent = held !== null ? "L." + pad(held + 1) + " sabit · İkinci levhayı seç" : "Çevirmek için kaydır veya sürükle";
+  byId("pin").title = held !== null ? "Sabit görseli bırak" : "Karşılaştırmak için bu görseli sabitle";
+  byId("legend").textContent = held !== null ? "G." + pad(held + 1) + " sabit · İkinci görseli seç" : "Çevirmek için kaydır veya sürükle";
   leaves[current].item.classList.add("current");
   const strip = byId("strip");
   for (const thumb of strip.children) {
     const on = Number(thumb.dataset.index) === current;
     thumb.setAttribute("aria-current", String(on));
-    if (on && !drag) thumb.scrollIntoView({block: "nearest", inline: "nearest", behavior: reduced.matches ? "auto" : "smooth"});
+    if (on && !drag) {
+      const offset = thumb.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+      if (offset < 0 || offset + thumb.offsetWidth > strip.clientWidth)
+        strip.scrollBy({left:offset < 0 ? offset : offset + thumb.offsetWidth - strip.clientWidth, behavior:reduced.matches ? "instant" : "smooth"});
+    }
   }
   if (reader.open) renderReader();
 }
@@ -217,27 +229,72 @@ function paint() {
   const start = slots[index];
   const end = slots[index + 1] ?? slots[0] + total;
   const spin = (start + (position - index) * (end - start)) * step;
-  for (let i = 0; i < leaves.length; i++) {
-    const degrees = 180 + slots[i] * step - spin;
-    const c = Math.cos(degrees * Math.PI / 180);
-    const {item, leaf} = leaves[i];
-    item.style.transform = "rotateZ(" + degrees.toFixed(2) + "deg)";
-    leaf.style.opacity = (1 - (c + 1) * .245).toFixed(3);
-  }
+  rotor.style.transform = "rotateZ(" + (-spin) + "deg)";
+}
+
+function buildDial() {
+  const rim = radius * 1.38;
+  const reach = Math.max(14, radius * .075);
+  const half = Math.ceil(rim + reach);
+  const svgNode = (tag, attrs) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  };
+  // At slot zero the card sits on the positive Y axis, facing the reader.
+  const point = (slot, r) => {
+    const a = slot * step * Math.PI / 180;
+    return [-Math.sin(a) * r, Math.cos(a) * r].join(" ");
+  };
+  let ticks = "";
+  const tick = (slot, length) => {
+    ticks += "M" + point(slot, rim + 3) + "L" + point(slot, rim + 3 + length);
+  };
+  dialTopics = chapters.map((group, g) => {
+    const start = slots[group[0]] - slotWidth / 2;
+    const end = slots[group[group.length - 1]] + slotWidth / 2;
+    const large = (end - start) * step > 180 ? 1 : 0;
+    const d = "M" + point(start, rim) + "A" + rim + " " + rim + " 0 " + large + " 1 " + point(end, rim);
+    const node = svgNode("g", {class:"dial-topic", "data-topic":g});
+    node.classList.toggle("selected", g === chapter);
+    node.classList.toggle("hover", hovered !== null && groupOf[hovered] === g);
+    node.append(svgNode("path", {class:"dial-arc", d}), svgNode("path", {class:"dial-hit", d, "stroke-width":narrow.matches ? 28 : 18}));
+    tick(start, narrow.matches ? 5 : 8);
+    group.forEach(i => { if ((i + 1) % 10 === 0) tick(slots[i], narrow.matches ? 2 : 3); });
+    return node;
+  });
+  dial.setAttribute("viewBox", [-half, -half, half * 2, half * 2].join(" "));
+  dial.style.cssText = "left:-" + half + "px;top:-" + half + "px;width:" + (2 * half) + "px;height:" + (2 * half) + "px";
+  dial.replaceChildren(...dialTopics, svgNode("path", {class:"dial-ticks", d:ticks}));
 }
 
 function layout() {
   const {width, height} = stage.getBoundingClientRect();
-  radius = Math.min(width * .424, height * .65);
+  // Leave room for the outer ticks and perspective enlargement at the near edge.
+  const frontRoom = height * .53;
+  radius = Math.min((width / 2 - 10) / 1.45, (frontRoom - 8) / (1.38 * (.54 + frontRoom * .88 / 1600)));
   stage.style.setProperty("--r", radius.toFixed(1) + "px");
   stage.style.setProperty("--cw", (radius * .29).toFixed(1) + "px");
   stage.style.setProperty("--ch", (radius * .196).toFixed(1) + "px");
+  buildDial();
   paint();
+  placeTag();
 }
 
 function hitAt(x, y) {
-  const el = document.elementFromPoint(x, y)?.closest(".item");
-  return el ? Number(el.dataset.index) : null;
+  const el = document.elementFromPoint(x, y)?.closest(".item,.dial-topic");
+  if (!el) return null;
+  return el.hasAttribute("data-topic") ? ilkGorsel(Number(el.dataset.topic)) : Number(el.dataset.index);
+}
+
+function placeTag() {
+  if (!pointer || hovered === null || narrow.matches) return;
+  const tag = byId("grupEtiket");
+  const width = tag.offsetWidth, height = tag.offsetHeight;
+  const right = pointer.x + 16;
+  const x = Math.max(8, Math.min(innerWidth - width - 8, right + width + 8 <= innerWidth ? right : pointer.x - width - 16));
+  const y = Math.max(8, Math.min(pointer.y + 18, innerHeight - height - 8));
+  tag.style.transform = "translate3d(" + x + "px," + y + "px,0)";
 }
 
 function setHover(index) {
@@ -248,6 +305,8 @@ function setHover(index) {
   const newGroup = hovered === null ? null : groupOf[hovered];
   if (hovered !== null) leaves[hovered].item.classList.add("hovered");
   if (oldGroup !== newGroup) {
+    dialTopics[oldGroup]?.classList.remove("hover");
+    dialTopics[newGroup]?.classList.add("hover");
     if (oldGroup !== null) chapters[oldGroup]?.forEach(i => leaves[i]?.item.classList.remove("grup"));
     if (newGroup !== null) chapters[newGroup].forEach(i => leaves[i].item.classList.add("grup"));
     gallery.classList.toggle("grup-acik", newGroup !== null);
@@ -258,6 +317,7 @@ function setHover(index) {
     tag.firstChild.textContent = topics[newGroup].ad;
     tag.lastChild.textContent = topics[newGroup].levha + " görsel";
     tag.classList.add("on");
+    placeTag();
   }
 }
 
@@ -341,7 +401,7 @@ function togglePin() {
   leaves[held].item.classList.add("held");
   byId("pinnedImg").src = full(records[held]);
   byId("pinnedImg").alt = records[held].baslik;
-  byId("pinnedId").textContent = "SABİT · L." + pad(held + 1);
+  byId("pinnedId").textContent = "SABİT · G." + pad(held + 1);
   byId("status").textContent = records[held].baslik + " sabitlendi.";
   const group = chapters[chapter];
   go(group[(group.indexOf(current) + 1) % group.length]);
@@ -358,35 +418,97 @@ function togglePin() {
   }
 }
 
+function bindImageZoom(paper, image, sizeControl) {
+  let scale = 1, left = 0, top = 0;
+  const pointers = new Map();
+  let start, dragged = false, lastTap = null;
+  const center = {x:.5, y:.5};
+  const middle = (a, b) => ({x:(a.x + b.x) / 2, y:(a.y + b.y) / 2});
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const local = (p, rect) => ({x:(p.x - rect.left) / rect.width, y:(p.y - rect.top) / rect.height});
+
+  // Translation is a fraction of the fitted image, so bounds survive resizing.
+  function move(next, from = center, to = from) {
+    next = Math.min(4, Math.max(1, next));
+    const ratio = next / scale;
+    left = Math.max(1 - next, Math.min(0, to.x - (from.x - left) * ratio));
+    top = Math.max(1 - next, Math.min(0, to.y - (from.y - top) * ratio));
+    scale = next;
+    image.style.transform = "translate(" + left * 100 + "%," + top * 100 + "%) scale(" + scale + ")";
+    const enlarged = scale > 1;
+    if (paper.getAttribute("aria-pressed") !== String(enlarged)) {
+      paper.setAttribute("aria-pressed", String(enlarged));
+      sizeControl.setAttribute("aria-pressed", String(enlarged));
+      sizeControl.textContent = enlarged ? "Sığdır ↙" : "Büyüt ↗";
+      paper.setAttribute("aria-label", image.alt + (enlarged ? " · Sığdır" : " · Büyüt"));
+    }
+  }
+  move(1);
+  const toggle = p => move(scale > 1 ? 1 : 2, p);
+  sizeControl.onclick = () => toggle(center);
+  paper.onclick = e => { if (e.detail === 0) toggle(center); }; // Keyboard activation
+  paper.addEventListener("wheel", e => {
+    e.preventDefault();
+    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? paper.clientHeight : 1);
+    move(scale * Math.exp(-delta * .0025), local({x:e.clientX, y:e.clientY}, paper.getBoundingClientRect()));
+  }, {passive:false});
+  paper.onpointerdown = e => {
+    if (e.button !== 0) return;
+    const point = {x:e.clientX, y:e.clientY};
+    pointers.set(e.pointerId, point);
+    paper.setPointerCapture(e.pointerId);
+    if (pointers.size === 1) {
+      start = point;
+      dragged = false;
+    } else {
+      dragged = true;
+      lastTap = null;
+    }
+  };
+  paper.onpointermove = e => {
+    const previous = pointers.get(e.pointerId);
+    if (!previous) return;
+    const point = {x:e.clientX, y:e.clientY};
+    if (!dragged && distance(start, point) < 4) return;
+    const before = [...pointers.values()];
+    pointers.set(e.pointerId, point);
+    dragged = true;
+    const rect = paper.getBoundingClientRect();
+    if (pointers.size === 1) move(scale, local(previous, rect), local(point, rect));
+    else {
+      const [a, b] = before, [c, d] = pointers.values();
+      move(scale * distance(c, d) / Math.max(1, distance(a, b)), local(middle(a, b), rect), local(middle(c, d), rect));
+    }
+  };
+  paper.onlostpointercapture = paper.onpointercancel = e => { pointers.delete(e.pointerId); };
+  paper.onpointerup = e => {
+    if (!pointers.delete(e.pointerId) || dragged) return;
+    const point = {x:e.clientX, y:e.clientY};
+    if (!lastTap || e.timeStamp - lastTap.time > 450 || distance(lastTap, point) > 12) {
+      toggle(local(point, paper.getBoundingClientRect()));
+      lastTap = {...point, time:e.timeStamp};
+    } else lastTap = null;
+  };
+}
+
 function readingFigure(index, pinned) {
   const record = records[index];
   const fig = element("figure");
-  const paper = element("div", "paper");
-  const zoom = element("button");
+  const paper = element("button", "paper");
   const image = element("img");
   image.alt = record.baslik;
+  image.draggable = false;
   image.src = mini(record);
   const big = new Image();
   big.src = full(record);
   big.decode().then(() => { image.src = big.src; }).catch(() => { image.src = full(record); });
-  zoom.title = "Büyüt / Sığdır";
-  zoom.setAttribute("aria-label", record.baslik + " · Büyüt");
-  zoom.setAttribute("aria-pressed", "false");
   const sizeControl = element("button", "size-control", "Büyüt ↗");
-  const resizePaper = () => {
-    const enlarged = paper.classList.toggle("zoom");
-    zoom.setAttribute("aria-pressed", String(enlarged));
-    zoom.setAttribute("aria-label", record.baslik + (enlarged ? " · Sığdır" : " · Büyüt"));
-    sizeControl.textContent = enlarged ? "Sığdır ↙" : "Büyüt ↗";
-    sizeControl.setAttribute("aria-pressed", String(enlarged));
-    paper.scrollTo(0, 0);
-  };
-  zoom.onclick = sizeControl.onclick = resizePaper;
-  zoom.append(image);
-  paper.append(zoom);
+  paper.title = "Büyüt / Sığdır";
+  paper.append(image);
+  bindImageZoom(paper, image, sizeControl);
   const caption = element("figcaption");
   const meta = element("div", "caption-meta");
-  meta.append(element("small", "", (pinned ? "SABİT · " : "") + "CİLT " + pad(cilt.no) + "  /  " + record.konu + "  /  L." + pad(chapters[chapter].indexOf(index) + 1)), sizeControl);
+  meta.append(element("small", "", (pinned ? "SABİT · " : "") + "CİLT " + pad(cilt.no) + "  /  " + record.konu + "  /  G." + pad(chapters[groupOf[index]].indexOf(index) + 1)), sizeControl);
   caption.append(meta, element("h3", "", record.baslik));
   if (record.lejant) caption.append(element("p", "", record.lejant));
   fig.append(paper, caption);
@@ -474,15 +596,15 @@ function bindMotion() {
       setHover(null);
     } else if (e.pointerType === "mouse") {
       pointer = {x:e.clientX, y:e.clientY};
-      byId("grupEtiket").style.transform = "translate3d(" + (e.clientX + 16) + "px," + (e.clientY + 18) + "px,0)";
       const rect = stage.getBoundingClientRect();
       pan = (0.5 - (e.clientX - rect.left) / rect.width) * 3;
       tiltOffset = ((e.clientY - rect.top) / rect.height - .5) * 3;
       if (!reduced.matches) {
-        gallery.style.setProperty("--pan", pan + "deg");
-        gallery.style.setProperty("--tilt", (60 + tiltOffset) + "deg");
+        ringPlane.style.setProperty("--pan", pan + "deg");
+        ringPlane.style.setProperty("--tilt", (60 + tiltOffset) + "deg");
       }
       setHover(hitAt(e.clientX, e.clientY));
+      placeTag();
     }
   });
   const finish = e => {
@@ -514,9 +636,66 @@ function bindMotion() {
 }
 
 
-// ---- Arama: başlık ve konu adında, Türkçe harf duyarlı ----
+// Türkçe küçük harfe çevir; işaretsiz klavye girişlerini de eşleştir.
 const katla = t => (t || "").toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
-const aramaDizini = atlasRecords.map(r => katla(r.baslik + " " + r.konu + " " + r.bolum));
+const aramaDizini = atlasRecords.map(r => ({
+  record:r, title:katla(r.baslik), topic:katla(r.konu), section:katla(r.bolum), caption:katla(r.lejant)
+}));
+
+function puan(entry, terms) {
+  let score = 0, captionTerm = null;
+  for (const term of terms) {
+    if (entry.title.startsWith(term)) score += 8;
+    else if (entry.title.includes(term)) score += 5;
+    else if (entry.topic.includes(term) || entry.section.includes(term)) score += 3;
+    else if (entry.caption.includes(term)) { score++; captionTerm ??= term; }
+    else return null;
+  }
+  return {record:entry.record, score, captionTerm};
+}
+
+function highlighted(value, terms, excerptTerm) {
+  // Keep offsets into the original string even for decomposed Turkish letters.
+  const source = value || "";
+  const folded = katla(source);
+  const offsets = [];
+  for (const part of source.matchAll(/.\p{M}*/gsu)) {
+    for (let i = 0; i < katla(part[0]).length; i++) offsets.push(part.index);
+  }
+  offsets.push(source.length);
+  const hit = excerptTerm ? folded.indexOf(excerptTerm) : 0;
+  let begin = 0, end = folded.length;
+  if (excerptTerm) {
+    begin = Math.max(0, hit - 30);
+    end = Math.min(folded.length, hit + excerptTerm.length + 30);
+    const wordStart = folded.lastIndexOf(" ", begin) + 1;
+    const wordEnd = folded.indexOf(" ", end);
+    if (begin - wordStart <= 12) begin = wordStart;
+    if (wordEnd >= 0 && wordEnd - end <= 12) end = wordEnd;
+    else if (folded.length - end <= 12) end = folded.length;
+  }
+  const ranges = [];
+  for (const term of terms) {
+    let at = folded.indexOf(term, begin);
+    while (at >= 0 && at + term.length <= end) {
+      ranges.push([at, at + term.length]);
+      at = folded.indexOf(term, at + term.length);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const frag = document.createDocumentFragment();
+  if (begin) frag.append("…");
+  let pos = begin;
+  for (const [a, b] of ranges) {
+    if (b <= pos) continue;
+    if (a > pos) frag.append(source.slice(offsets[pos], offsets[a]));
+    frag.append(element("mark", "", source.slice(offsets[Math.max(pos, a)], offsets[b])));
+    pos = b;
+  }
+  frag.append(source.slice(offsets[pos], offsets[end]));
+  if (end < folded.length) frag.append("…");
+  return frag;
+}
 async function kaydaGit(rec) {
   if (cilt.no !== rec.cilt) {
     const c = atlasCiltler.find(x => x.no === rec.cilt);
@@ -526,37 +705,61 @@ async function kaydaGit(rec) {
 }
 function bindSearch() {
   const box = byId("ara"), list = byId("araSonuc");
+  const mast = box.closest(".mast");
+  const positionList = () => {
+    if (narrow.matches && !list.hidden) list.style.setProperty("--search-top", Math.max(4, mast.getBoundingClientRect().bottom + 4) + "px");
+  };
+  const hide = () => { list.hidden = true; box.setAttribute("aria-expanded", "false"); };
+  hide();
   let secili = -1, sonuc = [];
   const ciz = () => {
     const q = katla(box.value.trim());
-    if (q.length < 2) { list.hidden = true; list.replaceChildren(); sonuc = []; return; }
+    if (q.length < 2) { hide(); list.replaceChildren(); sonuc = []; secili = -1; return; }
     const parca = q.split(/\s+/);
-    sonuc = [];
-    const puan = r => { const b = katla(r.baslik), k = katla(r.konu); return parca.reduce((s, p) => s + (b.startsWith(p) ? 4 : b.includes(p) ? 3 : k.includes(p) ? 1 : 0), 0); };
-    for (let i = 0; i < atlasRecords.length; i++)
-      if (parca.every(p => aramaDizini[i].includes(p))) sonuc.push(atlasRecords[i]);
-    sonuc = sonuc.map((r, i) => [puan(r), i, r]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 14).map(x => x[2]);
+    sonuc = aramaDizini.map(entry => puan(entry, parca)).filter(Boolean)
+      .sort((a, b) => b.score - a.score).slice(0, 14);
     secili = sonuc.length ? 0 : -1;
     const frag = document.createDocumentFragment();
-    sonuc.forEach((r, i) => {
+    sonuc.forEach(({record:r, captionTerm}, i) => {
       const b = element("button", "ara-oge");
       b.setAttribute("role", "option");
       b.setAttribute("aria-selected", String(i === secili));
       const img = element("img"); img.alt = ""; img.loading = "lazy"; img.src = mini(r);
-      const t = element("span", "", r.baslik);
-      t.append(element("small", "", "Cilt " + pad(r.cilt) + " · " + r.konu));
+      const t = element("span");
+      const meta = element("small", "", "Cilt " + pad(r.cilt) + " · ");
+      meta.append(highlighted(r.konu, parca));
+      if (parca.some(p => katla(r.bolum).includes(p) && !katla(r.konu).includes(p)))
+        meta.append(" · ", highlighted(r.bolum, parca));
+      t.append(highlighted(r.baslik, parca), meta);
+      if (captionTerm) {
+        const excerpt = element("span", "excerpt");
+        excerpt.append(highlighted(r.lejant, parca, captionTerm));
+        t.append(excerpt);
+      }
       b.append(img, t);
       b.onmousedown = e => e.preventDefault();
-      b.onclick = () => { list.hidden = true; box.blur(); kaydaGit(r); };
+      b.onclick = () => { hide(); box.blur(); kaydaGit(r); };
       frag.append(b);
     });
     if (!sonuc.length) frag.append(element("div", "ara-bos", "Sonuç yok"));
     list.replaceChildren(frag);
     list.hidden = false;
+    box.setAttribute("aria-expanded", "true");
+    positionList();
   };
   box.addEventListener("input", ciz);
   box.addEventListener("focus", ciz);
-  box.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 120));
+  box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== box) hide(); }, 120));
+  window.addEventListener("scroll", positionList, {passive:true});
+  window.addEventListener("resize", positionList);
+  document.addEventListener("keydown", e => {
+    if (reader.open || indexDialog.open || e.altKey || e.metaKey || e.target.isContentEditable
+      || e.target.closest?.("input,textarea,select,[role=textbox]")) return;
+    if ((e.ctrlKey && e.key.toLowerCase() === "k") || (!e.ctrlKey && (e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide"))) {
+      e.preventDefault();
+      box.focus();
+    }
+  });
   box.addEventListener("keydown", e => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -565,7 +768,7 @@ function bindSearch() {
       [...list.children].forEach((c, i) => c.setAttribute("aria-selected", String(i === secili)));
       list.children[secili]?.scrollIntoView({block: "nearest"});
     } else if (e.key === "Enter" && secili >= 0) {
-      list.hidden = true; box.blur(); kaydaGit(sonuc[secili]);
+      hide(); box.blur(); kaydaGit(sonuc[secili].record);
     } else if (e.key === "Escape") { box.value = ""; ciz(); box.blur(); }
     e.stopPropagation();
   });
