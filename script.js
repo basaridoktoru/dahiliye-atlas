@@ -573,10 +573,43 @@ function readingFigure(index, pinned) {
   meta.append(element("small", "", (pinned ? "SABİT · " : "") + "CİLT " + pad(cilt.no) + "  /  " + record.konu + "  /  G." + pad(chapters[groupOf[index]].indexOf(index) + 1)), sizeControl);
   caption.append(meta, element("h3", "", record.baslik));
   if (record.lejant) caption.append(element("p", "", record.lejant));
+  if (record.basamak !== null && record.basamak !== undefined) caption.append(anlatimKutusu(record));
   fig.append(paper, caption);
   return fig;
 }
 
+// ---- Nokta atışı sınav notu: konu kitabından seçilmiş maddeler, kelimesi kelimesine ----
+let notVeri = null;
+const notYukle = () => notVeri ??= fetch((window.ATLAS_ASSET || "") + "nokta.json").then(r => r.json()).catch(() => ({}));
+const kacis = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const bicim = t => kacis(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(.+?)__/g, "<em>$1</em>").replace(/==(.+?)==/g, "<em>$1</em>").replace(/\[\[(.+?)\]\]/g, "<em>$1</em>");
+function anlatimKutusu(record) {
+  const kutu = element("section", "anlatim");
+  kutu.setAttribute("aria-label", "Sınav için kısa not");
+  notYukle().then(veri => {
+    const not = veri[record.dosya];
+    if (!not || (!not.m.length && !not.s)) { kutu.remove(); return; }
+    if (not.m.length) {
+      kutu.append(element("small", "anlatim-etiket", "SINAV İÇİN"));
+      const liste = element("ul");
+      not.m.forEach(m => { const li = element("li"); li.innerHTML = bicim(m); liste.append(li); });
+      kutu.append(liste);
+    }
+    if (not.s) {
+      const sina = element("div", "sina");
+      const soru = element("p", "sina-soru");
+      soru.innerHTML = "<b>Kendini sına</b> " + bicim(not.s.soru);
+      const ac = element("button", "sina-ac", "Cevabı göster");
+      const cevap = element("p", "sina-cevap");
+      cevap.innerHTML = bicim(not.s.cevap);
+      cevap.hidden = true;
+      ac.onclick = e => { e.stopPropagation(); cevap.hidden = !cevap.hidden; ac.textContent = cevap.hidden ? "Cevabı göster" : "Gizle"; };
+      sina.append(soru, ac, cevap);
+      kutu.append(sina);
+    }
+  });
+  return kutu;
+}
 function renderReader() {
   const pair = held !== null && held !== current;
   const reading = byId("reading");
