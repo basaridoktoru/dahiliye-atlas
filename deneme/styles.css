@@ -338,3 +338,16 @@ h1 em{display:inline-block;padding-right:.14em;margin-right:-.14em}
   .topic-controls span{display:none}
   .read{padding:0 9px;font-size:11.5px}
 }
+
+/* Kitaptaki anlatım */
+.anlatim{margin-top:18px;padding:16px 20px 6px;border:1px solid #24394B;border-left:3px solid var(--blue);border-radius:4px;background:#0F2536;max-width:110ch}
+.anlatim-ust small{font:11px var(--mono);letter-spacing:.08em;color:var(--blue)}
+.anlatim-ust h4{margin:3px 0 10px;font:700 17px/1.3 var(--serif);color:var(--ink)}
+.anlatim ul{margin:0 0 10px;padding-left:18px}
+.anlatim li{font-size:14.5px;line-height:1.55;color:#C9D3DC;margin:0 0 6px}
+.anlatim li::marker{color:var(--accent)}
+.anlatim li ul{margin:6px 0 0;padding-left:16px}
+.anlatim li ul li{font-size:14px;color:#B3C0CC;list-style:"– "}
+.anlatim strong{color:var(--ink);font-weight:700}
+.anlatim em{font-style:normal;color:var(--ink);background:linear-gradient(transparent 62%,#1EBCFF40 62%)}
+@media(max-width:767px){.anlatim{padding:12px 14px 4px;margin-top:12px}.anlatim-ust h4{font-size:15px}.anlatim li{font-size:13px;line-height:1.5}.anlatim li ul li{font-size:12.5px}}

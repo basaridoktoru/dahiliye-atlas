@@ -573,8 +573,39 @@ function readingFigure(index, pinned) {
   meta.append(element("small", "", (pinned ? "SABİT · " : "") + "CİLT " + pad(cilt.no) + "  /  " + record.konu + "  /  G." + pad(chapters[groupOf[index]].indexOf(index) + 1)), sizeControl);
   caption.append(meta, element("h3", "", record.baslik));
   if (record.lejant) caption.append(element("p", "", record.lejant));
+  if (record.basamak !== null && record.basamak !== undefined) caption.append(anlatimKutusu(record));
   fig.append(paper, caption);
   return fig;
+}
+
+// ---- Kitaptaki anlatım: görselin geçtiği basamağın maddeleri, kelimesi kelimesine ----
+let anlatimVeri = null;
+const anlatimYukle = () => anlatimVeri ??= fetch((window.ATLAS_ASSET || "") + "anlatim.json").then(r => r.json()).catch(() => ({}));
+const kacis = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const bicim = t => kacis(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(.+?)__/g, "<em>$1</em>").replace(/==(.+?)==/g, "<em>$1</em>").replace(/\[\[(.+?)\]\]/g, "<em>$1</em>");
+function anlatimKutusu(record) {
+  const kutu = element("section", "anlatim");
+  kutu.setAttribute("aria-label", "Konu kitabındaki anlatım");
+  anlatimYukle().then(veri => {
+    const basamak = veri[record.kod]?.[record.basamak];
+    if (!basamak || !basamak.maddeler.length) { kutu.remove(); return; }
+    const ust = element("div", "anlatim-ust");
+    ust.append(element("small", "", "KONU KİTABINDA"), element("h4", "", basamak.baslik));
+    const liste = element("ul");
+    let son = null;
+    for (const m of basamak.maddeler) {
+      const alt = /^\s*-\s+/.test(m);
+      const li = element("li");
+      li.innerHTML = bicim(m.replace(/^\s*-\s+/, ""));
+      if (alt && son) {
+        let ic = son.querySelector("ul");
+        if (!ic) { ic = element("ul"); son.append(ic); }
+        ic.append(li);
+      } else { liste.append(li); son = li; }
+    }
+    kutu.append(ust, liste);
+  });
+  return kutu;
 }
 
 function renderReader() {
