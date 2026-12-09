@@ -15,7 +15,8 @@ const dial = byId("dial");
 const indexDialog = byId("indexDialog");
 const reader = byId("reader");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const narrow = matchMedia("(max-width: 768px)");
+const narrow = matchMedia("(max-width: 767px)");
+const tablet = matchMedia("(min-width: 768px) and (max-width: 1100px)");
 const fine = matchMedia("(hover: hover) and (pointer: fine)");
 const ALL = atlasRecords.length;
 const BOLUM_SAYISI = atlasCiltler.reduce((s, c) => s + c.bolumler.length, 0);
@@ -32,9 +33,9 @@ const indexButtons = new Map();   // kod -> düğme
 const ciltButtons = [];
 
 let current = 0, chapter = -1, held = null, hovered = null;
-let angle = 0, target = 0, intro = 0, travelling = false;
+let angle = 0, target = 0, intro = 0, travelling = false, velocity = 0;
 let frame = 0, lastFrame = 0, drag = null, pointer = null, pan = 0, tiltOffset = 0;
-let ready = false, radius = 0, previewTimer = 0;
+let ready = false, radius = 0, previewTimer = 0, suppressClickUntil = 0;
 
 function element(tag, className, text) {
   const el = document.createElement(tag);
@@ -69,7 +70,14 @@ function setCilt(no) {
   held = null; hovered = null; chapter = -1; current = 0;
   gallery.classList.remove("grup-acik"); byId("grupEtiket")?.classList.remove("on");
   angle = target = 0;
+  velocity = 0;
   ciltButtons.forEach((b, i) => b.setAttribute("aria-selected", String(i + 1 === no)));
+  const activeTab = ciltButtons[no - 1];
+  const tabsWrap = byId("ciltTabs");
+  if (activeTab && tabsWrap) {
+    const scrollLeft = activeTab.offsetLeft - (tabsWrap.clientWidth - activeTab.offsetWidth) / 2;
+    tabsWrap.scrollTo({left: Math.max(0, scrollLeft), behavior: ready && !reduced.matches ? "smooth" : "instant"});
+  }
   byId("ciltNo").textContent = "CİLT " + pad(no) + " / " + pad(atlasCiltler.length);
   byId("ciltAd").textContent = cilt.ad;
   buildRing();
@@ -175,7 +183,7 @@ function setPreview(record) {
     const big = new Image();
     big.src = full(record);
     big.decode().then(() => { if (records[current] === record) img.src = big.src; }).catch(() => {});
-  }, travelling || drag ? 420 : 160);
+  }, travelling || drag || Math.abs(velocity) > 0.008 ? 420 : 160);
 }
 
 function updateSelection(next) {
@@ -258,7 +266,7 @@ function buildDial() {
     const node = svgNode("g", {class:"dial-topic", "data-topic":g});
     node.classList.toggle("selected", g === chapter);
     node.classList.toggle("hover", hovered !== null && groupOf[hovered] === g);
-    node.append(svgNode("path", {class:"dial-arc", d}), svgNode("path", {class:"dial-hit", d, "stroke-width":narrow.matches ? 28 : 18}));
+    node.append(svgNode("path", {class:"dial-arc", d}), svgNode("path", {class:"dial-hit", d, "stroke-width":narrow.matches ? 34 : tablet.matches ? 26 : 18}));
     tick(start, narrow.matches ? 5 : 8);
     group.forEach(i => { if ((i + 1) % 10 === 0) tick(slots[i], narrow.matches ? 2 : 3); });
     return node;
@@ -272,7 +280,9 @@ function layout() {
   const {width, height} = stage.getBoundingClientRect();
   // Leave room for the outer ticks and perspective enlargement at the near edge.
   const frontRoom = height * .53;
-  radius = Math.min((width / 2 - 10) / 1.45, (frontRoom - 8) / (1.38 * (.54 + frontRoom * .88 / 1600)));
+  radius = narrow.matches
+    ? Math.min((width / 2) / 1.08, (frontRoom - 8) / (1.38 * (.62 + frontRoom * .82 / 1600)))
+    : Math.min((width / 2 - 10) / 1.45, (frontRoom - 8) / (1.38 * (.54 + frontRoom * .88 / 1600)));
   stage.style.setProperty("--r", radius.toFixed(1) + "px");
   stage.style.setProperty("--cw", (radius * .29).toFixed(1) + "px");
   stage.style.setProperty("--ch", (radius * .196).toFixed(1) + "px");
@@ -324,13 +334,21 @@ function setHover(index) {
 function animate(time) {
   const dt = Math.min(48, time - (lastFrame || time - 16.7));
   lastFrame = time;
+  if (velocity && !drag) {
+    target += velocity * dt;
+    velocity *= reduced.matches ? 0 : Math.exp(-dt / 230);
+    if (Math.abs(velocity) < .003) {
+      velocity = 0;
+      target = Math.round(target);
+    }
+  }
   const ease = reduced.matches ? 1 : 1 - Math.exp(-dt / 94);
   angle += (target - angle) * ease;
   intro *= reduced.matches ? 0 : Math.exp(-dt / 175);
-  if (Math.abs(angle - target) < .008) angle = target;
+  if (Math.abs(angle - target) < .008 && !velocity) angle = target;
   if (Math.abs(intro) < .006) intro = 0;
   paint();
-  const moving = angle !== target || intro !== 0;
+  const moving = angle !== target || intro !== 0 || velocity !== 0;
   if (!travelling && ready && !intro) {
     const index = wrap(Math.round(angle), total);
     if (index !== current) updateSelection(index);
@@ -351,6 +369,7 @@ function go(index, immediate = reader.open) {
   index = wrap(index, total);
   const nearest = angle + wrap(index - angle + total / 2, total) - total / 2;
   target = nearest;
+  velocity = 0;
   travelling = true;
   intro = 0;
   if (immediate) {
@@ -384,6 +403,7 @@ function scrub(delta) {
   if (!ready) return;
   travelling = false;
   intro = 0;
+  if (!drag) velocity = 0;
   target += delta;
   wake();
 }
@@ -421,11 +441,16 @@ function togglePin() {
 function bindImageZoom(paper, image, sizeControl) {
   let scale = 1, left = 0, top = 0;
   const pointers = new Map();
-  let start, dragged = false, lastTap = null;
+  let start, dragged = false, lastTap = null, swipeDir = null;
   const center = {x:.5, y:.5};
   const middle = (a, b) => ({x:(a.x + b.x) / 2, y:(a.y + b.y) / 2});
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const local = (p, rect) => ({x:(p.x - rect.left) / rect.width, y:(p.y - rect.top) / rect.height});
+  const resetSwipeVisual = () => {
+    paper.style.transform = "";
+    reader.style.transform = "";
+    reader.style.opacity = "";
+  };
 
   // Translation is a fraction of the fitted image, so bounds survive resizing.
   function move(next, from = center, to = from) {
@@ -456,33 +481,70 @@ function bindImageZoom(paper, image, sizeControl) {
     if (e.button !== 0) return;
     const point = {x:e.clientX, y:e.clientY};
     pointers.set(e.pointerId, point);
-    paper.setPointerCapture(e.pointerId);
     if (pointers.size === 1) {
       start = point;
       dragged = false;
+      swipeDir = null;
     } else {
       dragged = true;
+      swipeDir = null;
       lastTap = null;
+      resetSwipeVisual();
     }
+    try { paper.setPointerCapture(e.pointerId); } catch {}
   };
   paper.onpointermove = e => {
     const previous = pointers.get(e.pointerId);
     if (!previous) return;
     const point = {x:e.clientX, y:e.clientY};
-    if (!dragged && distance(start, point) < 4) return;
+    if (!dragged && distance(start, point) < 8) return;
     const before = [...pointers.values()];
     pointers.set(e.pointerId, point);
     dragged = true;
     const rect = paper.getBoundingClientRect();
-    if (pointers.size === 1) move(scale, local(previous, rect), local(point, rect));
-    else {
+    if (pointers.size === 1) {
+      if (scale > 1) {
+        move(scale, local(previous, rect), local(point, rect));
+      } else {
+        const dx = point.x - start.x, dy = point.y - start.y;
+        if (!swipeDir) {
+          swipeDir = Math.abs(dx) >= Math.abs(dy) ? "h" : (dy > 0 ? "v" : "none");
+        }
+        if (!reduced.matches) {
+          if (swipeDir === "h") {
+            paper.style.transform = "translateX(" + (dx * .35) + "px)";
+          } else if (swipeDir === "v" && dy > 0) {
+            reader.style.transform = "translateY(" + (dy * .45) + "px)";
+            reader.style.opacity = String(Math.max(.45, 1 - dy / 340));
+          }
+        }
+      }
+    } else {
       const [a, b] = before, [c, d] = pointers.values();
       move(scale * distance(c, d) / Math.max(1, distance(a, b)), local(middle(a, b), rect), local(middle(c, d), rect));
     }
   };
-  paper.onlostpointercapture = paper.onpointercancel = e => { pointers.delete(e.pointerId); };
+  paper.onlostpointercapture = paper.onpointercancel = e => {
+    pointers.delete(e.pointerId);
+    swipeDir = null;
+    resetSwipeVisual();
+  };
   paper.onpointerup = e => {
-    if (!pointers.delete(e.pointerId) || dragged) return;
+    if (!pointers.delete(e.pointerId)) return;
+    const dir = swipeDir;
+    swipeDir = null;
+    resetSwipeVisual();
+    if (dragged) {
+      if (scale === 1 && dir && pointers.size === 0) {
+        const dx = e.clientX - start.x, dy = e.clientY - start.y;
+        if (dir === "h" && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          turnPage(dx < 0 ? 1 : -1);
+        } else if (dir === "v" && dy > 75 && dy > Math.abs(dx) * 1.2) {
+          reader.close();
+        }
+      }
+      return;
+    }
     const point = {x:e.clientX, y:e.clientY};
     if (!lastTap || e.timeStamp - lastTap.time > 450 || distance(lastTap, point) > 12) {
       toggle(local(point, paper.getBoundingClientRect()));
@@ -554,8 +616,37 @@ function turnPage(direction) {
 }
 
 function bindControls() {
-  byId("read").onclick = byId("specimen").onclick = openReader;
-  byId("pin").onclick = byId("pinnedCard").onclick = togglePin;
+  byId("read").onclick = openReader;
+  byId("specimen").onclick = () => { if (Date.now() >= suppressClickUntil) openReader(); };
+  byId("pin").onclick = togglePin;
+  byId("pinnedCard").onclick = () => { if (Date.now() >= suppressClickUntil) togglePin(); };
+  // Okuma penceresi üst başlığından aşağı kaydırarak kapatma
+  const readerHead = reader.querySelector(".reader-head");
+  if (readerHead) {
+    let headDrag = null;
+    readerHead.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      headDrag = {id:e.pointerId, x:e.clientX, y:e.clientY};
+    });
+    readerHead.addEventListener("pointermove", e => {
+      if (!headDrag || e.pointerId !== headDrag.id) return;
+      const dy = e.clientY - headDrag.y;
+      if (dy > 8 && !reduced.matches) {
+        reader.style.transform = "translateY(" + (dy * .45) + "px)";
+        reader.style.opacity = String(Math.max(.45, 1 - dy / 340));
+      }
+    });
+    const endHeadDrag = e => {
+      if (!headDrag || e.pointerId !== headDrag.id) return;
+      const dy = e.clientY - headDrag.y, dx = e.clientX - headDrag.x;
+      headDrag = null;
+      reader.style.transform = "";
+      reader.style.opacity = "";
+      if (e.type === "pointerup" && dy > 70 && dy > Math.abs(dx) * 1.2) reader.close();
+    };
+    readerHead.addEventListener("pointerup", endHeadDrag);
+    readerHead.addEventListener("pointercancel", endHeadDrag);
+  }
   byId("openIndex").onclick = () => {
     indexDialog.showModal();
     indexButtons.get(topics[chapter].kod)?.scrollIntoView({block: "center"});
@@ -582,15 +673,47 @@ function bindControls() {
 
 function bindMotion() {
   stage.addEventListener("pointerdown", e => {
-    if (!ready || e.button !== 0 || e.target.closest("button") || drag) return;
-    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, startX:e.clientX, startY:e.clientY, hit:hitAt(e.clientX, e.clientY), moved:false};
-    stage.setPointerCapture(e.pointerId);
+    if (!ready || e.button !== 0 || drag) return;
+    velocity = 0;
+    const targetBtn = e.target.closest("#specimen, #pinnedCard");
+    drag = {
+      id: e.pointerId,
+      pointerType: e.pointerType,
+      x: e.clientX,
+      y: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastTime: e.timeStamp || performance.now(),
+      vel: 0,
+      hit: targetBtn ? null : hitAt(e.clientX, e.clientY),
+      targetBtn,
+      locked: null,
+      moved: false
+    };
   });
   stage.addEventListener("pointermove", e => {
     if (drag && e.pointerId === drag.id) {
-      if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
-      drag.moved = true;
-      scrub(((drag.x - e.clientX) + (drag.y - e.clientY) * .45) / (narrow.matches ? 11 : 16));
+      if (drag.locked === "v") return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.locked) {
+        if (Math.hypot(dx, dy) < 8) return;
+        if (drag.pointerType !== "mouse" && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          drag.locked = "v";
+          return;
+        }
+        drag.locked = "h";
+        drag.moved = true;
+        try { stage.setPointerCapture(e.pointerId); } catch {}
+      }
+      const delta = drag.pointerType !== "mouse"
+        ? (drag.x - e.clientX) / (narrow.matches ? 9 : 12)
+        : ((drag.x - e.clientX) + (drag.y - e.clientY) * .45) / 16;
+      const now = e.timeStamp || performance.now();
+      const dt = Math.max(4, now - drag.lastTime);
+      drag.vel = drag.vel * .5 + (delta / dt) * .5;
+      drag.lastTime = now;
+      scrub(delta);
       drag.x = e.clientX;
       drag.y = e.clientY;
       setHover(null);
@@ -609,11 +732,23 @@ function bindMotion() {
   });
   const finish = e => {
     if (!drag || drag.id !== e.pointerId) return;
-    const {hit, moved} = drag;
+    const {hit, moved, targetBtn, vel, lastTime, locked} = drag;
     drag = null;
     if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
-    if (e.type === "pointerup" && !moved && hit !== null) go(hit);
-    else if (moved) { target = Math.round(target); wake(); }
+    if (moved && locked === "h") {
+      suppressClickUntil = Date.now() + 350;
+      const now = e.timeStamp || performance.now();
+      if (e.type === "pointerup" && !reduced.matches && (now - lastTime) < 120 && Math.abs(vel) > .008) {
+        velocity = Math.max(-.22, Math.min(.22, vel));
+        wake();
+      } else {
+        velocity = 0;
+        target = Math.round(target);
+        wake();
+      }
+    } else if (e.type === "pointerup" && !moved && locked !== "v" && !targetBtn && hit !== null) {
+      go(hit);
+    }
   };
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
@@ -705,11 +840,27 @@ async function kaydaGit(rec) {
 }
 function bindSearch() {
   const box = byId("ara"), list = byId("araSonuc");
+  const openBtn = byId("araAc"), closeBtn = byId("araKapat");
   const mast = box.closest(".mast");
   const positionList = () => {
     if (narrow.matches && !list.hidden) list.style.setProperty("--search-top", Math.max(4, mast.getBoundingClientRect().bottom + 4) + "px");
   };
   const hide = () => { list.hidden = true; box.setAttribute("aria-expanded", "false"); };
+  const openSearch = () => {
+    mast.classList.add("ara-acik");
+    openBtn?.setAttribute("aria-expanded", "true");
+    box.focus();
+    positionList();
+  };
+  const closeSearch = (clear = false) => {
+    if (clear) box.value = "";
+    hide();
+    mast.classList.remove("ara-acik");
+    openBtn?.setAttribute("aria-expanded", "false");
+    box.blur();
+  };
+  openBtn?.addEventListener("click", openSearch);
+  closeBtn?.addEventListener("click", () => closeSearch(true));
   hide();
   let secili = -1, sonuc = [];
   const ciz = () => {
@@ -738,7 +889,7 @@ function bindSearch() {
       }
       b.append(img, t);
       b.onmousedown = e => e.preventDefault();
-      b.onclick = () => { hide(); box.blur(); kaydaGit(r); };
+      b.onclick = () => { closeSearch(false); kaydaGit(r); };
       frag.append(b);
     });
     if (!sonuc.length) frag.append(element("div", "ara-bos", "Sonuç yok"));
@@ -749,7 +900,12 @@ function bindSearch() {
   };
   box.addEventListener("input", ciz);
   box.addEventListener("focus", ciz);
-  box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== box) hide(); }, 120));
+  box.addEventListener("blur", () => setTimeout(() => {
+    if (document.activeElement !== box && !mast.querySelector(".ara-kutu")?.contains(document.activeElement)) {
+      hide();
+      if (narrow.matches && !box.value.trim()) closeSearch(false);
+    }
+  }, 140));
   window.addEventListener("scroll", positionList, {passive:true});
   window.addEventListener("resize", positionList);
   document.addEventListener("keydown", e => {
@@ -757,7 +913,8 @@ function bindSearch() {
       || e.target.closest?.("input,textarea,select,[role=textbox]")) return;
     if ((e.ctrlKey && e.key.toLowerCase() === "k") || (!e.ctrlKey && (e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide"))) {
       e.preventDefault();
-      box.focus();
+      if (narrow.matches) openSearch();
+      else box.focus();
     }
   });
   box.addEventListener("keydown", e => {
@@ -768,8 +925,8 @@ function bindSearch() {
       [...list.children].forEach((c, i) => c.setAttribute("aria-selected", String(i === secili)));
       list.children[secili]?.scrollIntoView({block: "nearest"});
     } else if (e.key === "Enter" && secili >= 0) {
-      hide(); box.blur(); kaydaGit(sonuc[secili].record);
-    } else if (e.key === "Escape") { box.value = ""; ciz(); box.blur(); }
+      closeSearch(false); kaydaGit(sonuc[secili].record);
+    } else if (e.key === "Escape") { closeSearch(true); }
     e.stopPropagation();
   });
 }
