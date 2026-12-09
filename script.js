@@ -1,32 +1,36 @@
 "use strict";
 
+// Görsellerin kökü. Sayfa başka bir alan adından çalışırsa (systeme) index.html'de window.ATLAS_ASSET verilir.
 const ASSET = (window.ATLAS_ASSET || "") + "img/";
 const byId = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, "0");
 const wrap = (n, size) => ((n % size) + size) % size;
-const mini = row => ASSET + "k/" + row.dosya;
 const full = row => ASSET + "b/" + row.dosya;
+const mini = row => ASSET + "k/" + row.dosya;
+const stage = byId("stage");
+const gallery = byId("gallery");
+const indexDialog = byId("indexDialog");
+const reader = byId("reader");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const narrow = matchMedia("(max-width: 768px)");
-const stage = byId("stage"), gallery = byId("gallery");
-const indexDialog = byId("indexDialog"), reader = byId("reader");
-const rail = byId("rail"), specimen = byId("specimen");
-const previewLayers = [byId("preview"), byId("previewBack")];
-const ringMotion = byId("ringMotion");
-const tabButtons = [];
-const byFile = new Map(atlasRecords.map(row => [row.dosya.slice(0, -5), row]));
-const byTopic = new Map();
-for (const row of atlasRecords) if (!byTopic.has(row.kod)) byTopic.set(row.kod, row);
-let cilt, records, topics, chapters, slots, total, leaves, segments;
-let width = 1, height = 1, period = 24, circumference = 0, shown = new Set();
-const mobileNeighbors = new Map();
-const hero = specimen.parentElement;
-let mobileMode = false;
-let current = -1, chapter = -1, angle = 0, target = 0, intro = 0;
-let ready = false, travelling = false, frame = 0, lastFrame = 0;
-let drag = null, railDrag = null, previewTimer = 0, frontLayer = 1;
-let switchId = 0, switching = false, ringEffect, wheelTimer = 0;
-let railBounds = [], previewVersion = 0;
+const fine = matchMedia("(hover: hover) and (pointer: fine)");
+const ALL = atlasRecords.length;
+const BOLUM_SAYISI = atlasCiltler.reduce((s, c) => s + c.bolumler.length, 0);
+
+// Seçili cildin durumu
+let cilt = null;          // atlasCiltler öğesi
+let records = [];         // bu cildin levhaları, bölüm sırasıyla
+let topics = [];          // bu cildin bölümleri
+let chapters = [];        // bölüm başına records indeksleri
+let total = 0, step = 0, slots = [];
+let leaves = [];
+const indexButtons = new Map();   // kod -> düğme
+const ciltButtons = [];
+
+let current = 0, chapter = -1, held = null, hovered = null;
+let angle = 0, target = 0, intro = 0, travelling = false;
+let frame = 0, lastFrame = 0, drag = null, pointer = null, pan = 0, tiltOffset = 0;
+let ready = false, radius = 0, previewTimer = 0;
 
 function element(tag, className, text) {
   const el = document.createElement(tag);
@@ -34,921 +38,477 @@ function element(tag, className, text) {
   if (text !== undefined) el.textContent = text;
   return el;
 }
-function revealLabel(el, text) {
-  if (el.textContent === text) return;
-  el.textContent = text;
-  if (!reduced.matches) {
-    el.getAnimations().forEach(a => a.cancel());
-    el.animate([{transform:"translateY(8px)", opacity:0}, {transform:"none", opacity:1}], {duration:180});
-  }
+
+function setCilt(no) {
+  cilt = atlasCiltler.find(c => c.no === no);
+  topics = cilt.bolumler;
+  records = atlasRecords.filter(r => r.cilt === no);
+  chapters = topics.map(t => records.flatMap((r, i) => r.kod === t.kod ? [i] : []));
+  total = records.length;
+  step = 360 / total;
+  slots = chapters.flatMap(group => {
+    const middle = (group[0] + group[group.length - 1]) / 2;
+    return group.map(index => middle + (index - middle) * .84);
+  });
+  held = null; hovered = null; chapter = -1; current = 0;
+  angle = target = 0;
+  ciltButtons.forEach((b, i) => b.setAttribute("aria-selected", String(i + 1 === no)));
+  byId("ciltNo").textContent = "CİLT " + pad(no) + " / " + pad(atlasCiltler.length);
+  byId("ciltAd").textContent = cilt.ad;
+  buildRing();
 }
-function buildTabs() {
-  for (const volume of atlasCiltler) {
-    const b = element("button", "", pad(volume.no));
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-label", pad(volume.no) + " · " + volume.ad);
-    b.title = volume.ad;
-    b.onclick = () => switchCilt(volume.no);
-    b.onpointerenter = e => { if (e.pointerType === "mouse") revealLabel(byId("ciltAd"), volume.ad); };
-    b.onpointerleave = () => revealLabel(byId("ciltAd"), cilt.ad);
-    tabButtons.push(b);
-    byId("ciltTabs").append(b);
-  }
-}
+
 function buildRing() {
+  leaves = [];
   const fragment = document.createDocumentFragment();
-  mobileMode = narrow.matches;
-  mobileNeighbors.clear();
-  shown = new Set();
-  if (mobileMode) {
-    leaves = [];
-    gallery.replaceChildren();
-    return;
-  }
-  leaves = records.map((row, i) => {
-    const item = element("div", "item"), face = element("span", "face");
-    const leaf = element("span", "leaf"), image = new Image();
-    image.alt = ""; image.draggable = false; image.decoding = "async";
-    leaf.append(image); face.append(leaf); item.append(face);
+  records.forEach((record, i) => {
+    const item = element("div", "item");
     item.dataset.index = i;
+    const leaf = element("span", "leaf");
+    const image = element("img");
+    image.alt = "";
+    image.draggable = false;
+    image.decoding = "async";
+    image.src = mini(record);
+    leaf.append(image);
+    item.append(leaf);
     fragment.append(item);
-    return {item, face, leaf, image, loaded:false};
+    leaves.push({item, leaf, image});
   });
   gallery.replaceChildren(fragment);
 }
-function buildRail() {
-  byId("railTip").hidden = true;
-  segments = topics.map((topic, i) => {
-    const b = element("button", "segment");
-    b.style.flexGrow = topic.levha;
-    b.dataset.index = i;
-    b.setAttribute("aria-label", topic.ad);
-    b.onpointerenter = e => {if (e.pointerType === "mouse" && !railDrag) showRailTip(i);};
-    b.onpointerleave = () => {byId("railTip").hidden = true;};
-    b.onclick = e => {if (e.detail === 0) go(chapters[i][0]);};
-    return b;
+
+function buildCiltTabs() {
+  const nav = byId("ciltTabs");
+  atlasCiltler.forEach(c => {
+    const b = element("button", "cilt-tab");
+    b.setAttribute("role", "tab");
+    b.append(element("b", "", pad(c.no)), element("span", "", c.ad));
+    b.title = c.ad + " · " + c.bolumler.reduce((s, x) => s + x.levha, 0) + " levha";
+    b.onclick = () => switchCilt(c.no);
+    nav.append(b);
+    ciltButtons.push(b);
   });
-  rail.replaceChildren(...segments);
-  railBounds = [];
 }
-function installVolume(no, first) {
-  cilt = atlasCiltler.find(v => v.no === no);
-  records = atlasRecords.filter(row => row.cilt === no);
-  topics = cilt.bolumler;
-  chapters = topics.map(() => []);
-  const ids = new Map(topics.map((t, i) => [t.kod, i]));
-  records.forEach((row, i) => chapters[ids.get(row.kod)].push(i));
-  total = records.length;
-  // Pencereli yörüngede de konu aralığı tek bakışta aşılabilmeli.
-  circumference = 0;
-  slots = chapters.flatMap(group => {
-    const start = circumference;
-    circumference += group.length * .84 + .32;
-    return group.map((_, i) => start + i * .84);
+
+function buildIndex() {
+  byId("totals").textContent = atlasCiltler.length + " cilt  /  " + BOLUM_SAYISI + " konu  /  " + ALL + " levha";
+  byId("imzaSayi").textContent = "DAHİLİYE · " + atlasCiltler.length + " CİLT · " + BOLUM_SAYISI + " KONU · " + ALL + " LEVHA";
+  const list = byId("indexList");
+  atlasCiltler.forEach(c => {
+    const head = element("h3", "index-cilt");
+    head.append(element("b", "", "CİLT " + pad(c.no)), element("span", "", c.ad));
+    list.append(head);
+    const grid = element("div", "index-grid");
+    c.bolumler.forEach((t, i) => {
+      const button = element("button");
+      const first = atlasRecords.find(r => r.kod === t.kod);
+      const thumbnail = element("img");
+      thumbnail.alt = "";
+      thumbnail.loading = "lazy";
+      thumbnail.src = mini(first);
+      const label = element("span", "", t.ad);
+      label.append(element("small", "", t.levha + " levha"));
+      button.append(element("b", "", pad(i + 1)), thumbnail, label);
+      button.title = t.tam;
+      button.addEventListener("click", () => {
+        indexDialog.close();
+        if (cilt.no !== c.no) switchCilt(c.no, i);
+        else go(chapters[i][0]);
+      });
+      grid.append(button);
+      indexButtons.set(t.kod, button);
+    });
+    list.append(grid);
   });
-  buildRing(); buildRail();
-  chapter = current = -1;
-  angle = target = first;
-  tabButtons.forEach((b, i) => {
-    const selected = atlasCiltler[i].no === no;
-    b.setAttribute("aria-selected", selected);
-    b.tabIndex = selected ? 0 : -1;
-  });
-  revealLabel(byId("ciltAd"), cilt.ad);
-  updateSelection(first);
 }
-function setPreview(row) {
-  clearTimeout(previewTimer);
-  const version = ++previewVersion;
-  const nextLayer = 1 - frontLayer;
-  const next = previewLayers[nextLayer], old = previewLayers[frontLayer];
-  const small = new Image();
-  small.src = mini(row);
-  const swap = () => {
-    if (previewVersion !== version || nextLayer === frontLayer) return;
-    frontLayer = nextLayer;
-    old.alt = "";
-    old.setAttribute("aria-hidden","true");
-    next.removeAttribute("aria-hidden");
-    next.src = small.src;
-    next.alt = row.baslik;
-    old.style.opacity = "0";
-    next.style.opacity = "1";
-  };
-  if (small.complete && small.naturalWidth) swap();
-  else small.decode().then(swap).catch(() => {});
-  previewTimer = setTimeout(async () => {
-    if (version !== previewVersion) return;
-    const big = new Image();
-    big.src = full(row);
-    try { await big.decode(); } catch { return; }
-    if (version === previewVersion) {
-      swap();
-      next.src = big.src;
+
+function populateStrip(strip, compact = false) {
+  const fragment = document.createDocumentFragment();
+  chapters[chapter].forEach((index, i) => {
+    const record = records[index];
+    const button = element("button", "thumb");
+    button.dataset.index = index;
+    const box = element("span", "thumb-img");
+    const image = element("img");
+    image.loading = "lazy";
+    image.src = mini(record);
+    image.alt = "";
+    box.append(image, element("span", "plate-count", pad(i + 1)));
+    button.append(box);
+    if (compact) {
+      button.setAttribute("aria-label", record.baslik);
+      button.title = record.baslik;
+    } else {
+      button.append(element("span", "thumb-name", record.baslik));
     }
-  }, travelling || drag || railDrag ? 420 : 160);
+    button.addEventListener("click", () => { go(index); if (!compact && !reader.open) openReader(); });
+    fragment.append(button);
+  });
+  strip.replaceChildren(fragment);
+  strip.scrollLeft = 0;
 }
+
+function setPreview(record) {
+  const img = byId("preview");
+  clearTimeout(previewTimer);
+  img.src = mini(record);
+  previewTimer = setTimeout(() => {
+    const big = new Image();
+    big.src = full(record);
+    big.decode().then(() => { if (records[current] === record) img.src = big.src; }).catch(() => {});
+  }, travelling || drag ? 420 : 160);
+}
+
 function updateSelection(next) {
-  if (next === current) return;
   leaves[current]?.item.classList.remove("current");
   current = next;
-  const row = records[next];
-  const topicIndex = topics.findIndex(t => t.kod === row.kod);
+  const record = records[current];
+  const topicIndex = topics.findIndex(t => t.kod === record.kod);
   if (chapter !== topicIndex) {
-    segments[chapter]?.removeAttribute("aria-current");
     chapter = topicIndex;
-    segments[chapter].setAttribute("aria-current","true");
-    revealLabel(byId("topicTitle"), topics[chapter].ad);
-    byId("status").textContent = cilt.ad + " · " + topics[chapter].ad;
+    const t = topics[chapter];
+    byId("topicNo").textContent = "KONU " + pad(chapter + 1) + " / " + pad(topics.length);
+    byId("topicTitle").textContent = t.ad;
+    byId("folioNo").textContent = pad(cilt.no) + "." + pad(chapter + 1);
+    byId("folioTitle").textContent = t.ad;
+    byId("topicCount").textContent = pad(chapter + 1) + " / " + pad(topics.length);
+    indexButtons.forEach((button, kod) => button.setAttribute("aria-current", String(kod === t.kod)));
+    populateStrip(byId("strip"));
   }
-  const group = chapters[chapter], position = current - group[0];
-  byId("plateNo").textContent = pad(position + 1) + " / " + pad(group.length);
-  segments[chapter].style.setProperty("--pos", (100 * position / Math.max(1, group.length-1)) + "%");
-  leaves[current]?.item.classList.add("current");
-  specimen.setAttribute("aria-label", row.baslik + " · Levhayı aç");
-  setPreview(row);
-  writeHash();
+  const paired = held !== null && held !== current;
+  byId("plateNo").textContent = "LEVHA " + pad(current + 1) + " / " + total;
+  setPreview(record);
+  byId("preview").alt = record.baslik;
+  byId("previewId").textContent = paired ? "L." + pad(current + 1) : record.baslik;
+  byId("specimen").setAttribute("aria-label", record.baslik + " · " + (paired ? "Birlikte oku" : "Levhayı aç"));
+  byId("lightbox").classList.toggle("paired", paired);
+  byId("pinnedCard").hidden = !paired;
+  byId("read").firstChild.textContent = paired ? "Birlikte oku " : "Levhayı aç ";
+  byId("pinLabel").textContent = held !== null ? "Pimi çıkar" : "Sabitle";
+  byId("pin").setAttribute("aria-pressed", String(held !== null));
+  byId("pin").title = held !== null ? "Sabit levhayı bırak" : "Karşılaştırmak için bu levhayı sabitle";
+  byId("legend").textContent = held !== null ? "L." + pad(held + 1) + " sabit · İkinci levhayı seç" : "Çevirmek için kaydır veya sürükle";
+  leaves[current].item.classList.add("current");
+  const strip = byId("strip");
+  for (const thumb of strip.children) {
+    const on = Number(thumb.dataset.index) === current;
+    thumb.setAttribute("aria-current", String(on));
+    if (on && !drag) thumb.scrollIntoView({block: "nearest", inline: "nearest", behavior: reduced.matches ? "auto" : "smooth"});
+  }
   if (reader.open) renderReader();
 }
 
-// Merkez ve iki komşusu aynı yay üzerinde parmağı izler.
-function mobilePose(distance) {
-  const t = Math.abs(distance);
-  const bend = Math.sin(Math.min(t, 1) * Math.PI / 2);
-  const x = Math.sign(distance) * width * (.35 * bend + .78 * Math.max(0, t - 1));
-  const y = Math.min(width * .40, height * .26) * bend;
-  return `translate3d(${x}px,${y}px,0) scale(${1 - .70 * bend})`;
-}
-function paintMobile() {
-  const offset = wrap(current - angle + total / 2, total) - total / 2;
-  hero.style.transform = mobilePose(offset);
-  for (const step of [-1, 1]) {
-    let card = mobileNeighbors.get(step);
-    if (!card) {
-      card = element("div", "mobile-neighbor");
-      const image = new Image();
-      image.alt = "";
-      image.draggable = false;
-      card.append(image);
-      gallery.append(card);
-      mobileNeighbors.set(step, card);
-    }
-    const index = wrap(current + step, total);
-    if (card.dataset.index !== String(index)) {
-      card.dataset.index = index;
-      card.firstChild.src = mini(records[index]);
-    }
-    card.style.transform = mobilePose(offset + step);
+function paint() {
+  const position = wrap(angle + intro, total);
+  const index = Math.floor(position);
+  const start = slots[index];
+  const end = slots[index + 1] ?? slots[0] + total;
+  const spin = (start + (position - index) * (end - start)) * step;
+  for (let i = 0; i < leaves.length; i++) {
+    const degrees = 180 + slots[i] * step - spin;
+    const c = Math.cos(degrees * Math.PI / 180);
+    const {item, leaf} = leaves[i];
+    item.style.transform = "rotateZ(" + degrees.toFixed(2) + "deg)";
+    leaf.style.opacity = (1 - (c + 1) * .245).toFixed(3);
+    // Arkadaki levhaları çizme: yüzlerce levhada akıcılık için
+    item.style.visibility = c > .55 ? "hidden" : "visible";
   }
 }
 
-// Büyük ciltlerde aynı yörüngeye yüzlerce kart yığmak yerine, arkada
-// kaybolan kartın yerini sıradaki alır. İndeks ve konu boşlukları süreklidir.
-function paint() {
-  if (mobileMode) { paintMobile(); return; }
-  const position = wrap(angle + intro, total), index = Math.floor(position);
-  const start = slots[index], end = slots[index + 1] ?? slots[0] + circumference;
-  const spin = start + (position - index) * (end - start);
-  const visible = new Set();
-  const reach = Math.ceil(period / (2 * .84)) + 1;
-  for (let offset = -reach; offset <= reach; offset++) {
-    const absolute = index + offset, i = wrap(absolute, total);
-    const distance = slots[i] + Math.floor(absolute / total) * circumference - spin;
-    if (Math.abs(distance) > period / 2) continue;
-    const degrees = 180 + distance * 360 / period;
-    const radians = degrees * Math.PI / 180, c = Math.cos(radians);
-    const limit = .97;
-    const card = leaves[i];
-    if (c <= limit + .22 && !card.loaded) {
-      card.image.src = mini(records[i]);
-      card.loaded = true;
-    }
-    if (c > limit) continue;
-    visible.add(i);
-    if (!shown.has(i)) card.item.style.visibility = "visible";
-    // Kartın yüzü izleyiciye, kenarı yayın teğetine bakar.
-    const side = Math.sin(radians);
-    card.item.style.transform = "rotateZ(" + degrees.toFixed(3) + "deg)";
-    const depthScale = (1 - (c + 1) * .17).toFixed(3);
-    card.face.style.transform = "rotateZ(" + (-degrees).toFixed(3) + "deg) rotateX(-60deg) scaleY(1.48) rotateY(" +
-      (side * 53 - 8).toFixed(2) + "deg) rotateZ(" + (side * -14).toFixed(2) + "deg) scale(" + depthScale + ")";
-    card.leaf.style.opacity = (1 - (c + 1) * .245).toFixed(3);
-  }
-  for (const i of shown) if (!visible.has(i)) leaves[i].item.style.visibility = "hidden";
-  shown = visible;
-}
 function layout() {
-  const size = stage.getBoundingClientRect();
-  width = size.width; height = size.height;
-  if (mobileMode !== narrow.matches) {
-    buildRing();
-    leaves[current]?.item.classList.add("current");
-    hero.style.removeProperty("transform");
-    ringEffect?.cancel();
-    intro = 0;
-  }
-  railBounds = [];
-  if (mobileMode) {
-    const top = document.querySelector(".controls").getBoundingClientRect().bottom;
-    const bottom = document.querySelector(".topic-dock").getBoundingClientRect().top;
-    stage.style.setProperty("--center", (top + (bottom - top) * .42) + "px");
-    paint();
-    return;
-  }
-  const low = height <= 680;
-  const desktopRadius = Math.max(width * .50, height * .86);
-  const r = low ? Math.min(desktopRadius,height * 1.08) : desktopRadius;
-  const cw = Math.min(r * .31, height * .29);
-  period = 22;
-  stage.style.setProperty("--r", r + "px");
-  stage.style.setProperty("--cw", cw + "px");
-  stage.style.setProperty("--ch", cw * .565 + "px");
-  const projection = 1600 / Math.max(480,1600 - r * Math.sin(Math.PI / 3) * .35);
-  const squeeze = Math.min(.65, height * .66 / (r * projection));
-  let center = "46%";
-  if (low) {
-    const controls = byId("ciltAd").parentElement.getBoundingClientRect();
-    const dockTop = document.querySelector(".topic-dock").getBoundingClientRect().top;
-    const topMargin = Math.round(height * .075);
-    const maxHeight = dockTop - topMargin - 42;
-    const leftEdge = (width - Math.min(width * .56, maxHeight * 16 / 9)) / 2;
-    const heroTop = leftEdge > controls.right + 12 ? topMargin : controls.bottom + 8;
-    stage.style.setProperty("--hero-top", heroTop + "px");
-    stage.style.setProperty("--hero-width", Math.max(1,dockTop - heroTop - 42) * 16 / 9 + "px");
-    const frontOffset = .5 * r * squeeze * Math.cos(8 * Math.PI / 180) * projection;
-    center = (dockTop - 34 - frontOffset) + "px";
-  }
-  stage.style.setProperty("--center", center);
-  stage.style.setProperty("--squeeze", squeeze);
-  railBounds = [];
+  const {width, height} = stage.getBoundingClientRect();
+  radius = Math.min(width * .424, height * .65);
+  stage.style.setProperty("--r", radius.toFixed(1) + "px");
+  stage.style.setProperty("--cw", (radius * .29).toFixed(1) + "px");
+  stage.style.setProperty("--ch", (radius * .196).toFixed(1) + "px");
   paint();
 }
-function writeHash() {
-  if (switching || drag || railDrag || (!travelling && angle !== target)) return;
-  const hash = "#" + records[current].dosya.slice(0,-5);
-  if (location.hash !== hash) {
-    try { history.replaceState(history.state, "", hash); } catch { /* Kısıtlı iframe geçmişi. */ }
-  }
+
+function hitAt(x, y) {
+  const el = document.elementFromPoint(x, y)?.closest(".item");
+  return el ? Number(el.dataset.index) : null;
 }
+
+function setHover(index) {
+  if (hovered === index) return;
+  if (hovered !== null) leaves[hovered]?.item.classList.remove("hovered");
+  hovered = index;
+  if (hovered !== null) leaves[hovered].item.classList.add("hovered");
+}
+
 function animate(time) {
   const dt = Math.min(48, time - (lastFrame || time - 16.7));
   lastFrame = time;
-  angle += (target - angle) * (reduced.matches ? 1 : 1 - Math.exp(-dt / 94));
-  intro *= reduced.matches ? 0 : Math.exp(-dt / 120);
+  const ease = reduced.matches ? 1 : 1 - Math.exp(-dt / 94);
+  angle += (target - angle) * ease;
+  intro *= reduced.matches ? 0 : Math.exp(-dt / 175);
   if (Math.abs(angle - target) < .008) angle = target;
-  if (Math.abs(intro) < .018) intro = 0;
-  if (!travelling && !intro) updateSelection(wrap(Math.round(angle), total));
+  if (Math.abs(intro) < .006) intro = 0;
   paint();
-  if (angle !== target || intro) frame = requestAnimationFrame(animate);
+  const moving = angle !== target || intro !== 0;
+  if (!travelling && ready && !intro) {
+    const index = wrap(Math.round(angle), total);
+    if (index !== current) updateSelection(index);
+  }
+  if (pointer && !drag && !intro) setHover(hitAt(pointer.x, pointer.y));
+  if (moving) frame = requestAnimationFrame(animate);
   else {
     frame = lastFrame = 0;
     travelling = false;
-    writeHash();
   }
 }
-function wake() { if (!frame) frame = requestAnimationFrame(animate); }
+
+function wake() {
+  if (!frame) frame = requestAnimationFrame(animate);
+}
+
 function go(index, immediate = reader.open) {
-  if (switching) return;
   index = wrap(index, total);
-  target = angle + wrap(index - angle + total / 2, total) - total / 2;
-  travelling = true; intro = 0;
-  if (immediate || reduced.matches || (mobileMode && Math.abs(target-angle) > 1)) angle = target;
+  const nearest = angle + wrap(index - angle + total / 2, total) - total / 2;
+  target = nearest;
+  travelling = true;
+  intro = 0;
+  if (immediate) {
+    angle = target;
+    paint();
+  }
   updateSelection(index);
   wake();
 }
-function scrub(delta) {
-  if (!ready || switching) return;
-  travelling = false; intro = 0; target += delta;
-  wake();
-}
-function ringTransition(from, to, duration) {
-  ringEffect?.cancel();
-  ringEffect = ringMotion.animate([from, to], {duration, easing:"cubic-bezier(.16,1,.3,1)", fill:"both"});
-  return ringEffect.finished.catch(() => {});
-}
-async function switchCilt(no, first = 0) {
-  const request = ++switchId;
-  if (no === cilt.no) {
-    ringEffect?.cancel();
-    switching = false;
-    go(first);
-    return;
-  }
-  switching = true;
-  clearTimeout(wheelTimer);
-  if (!reduced.matches && !mobileMode) await ringTransition({transform:"scale(1)", opacity:1},{transform:"scale(.3)", opacity:0},260);
-  if (request !== switchId) return;
-  switching = false;
-  installVolume(no, first);
-  intro = reduced.matches || mobileMode ? 0 : -24;
+
+async function switchCilt(no, topicIndex = 0) {
+  if (reader.open) reader.close();
+  document.body.classList.add("switching");
+  setCilt(no);
   layout();
-  if (!reduced.matches && !mobileMode) ringTransition({transform:"scale(.3)",opacity:0},{transform:"scale(1)",opacity:1},520);
+  const ilk = chapters[topicIndex][0];
+  angle = target = ilk;
+  updateSelection(ilk);
+  await Promise.race([
+    Promise.allSettled(leaves.map(l => l.image.decode())),
+    new Promise(r => setTimeout(r, 1800))
+  ]);
+  paint();
+  document.body.classList.remove("switching");
+  intro = reduced.matches ? 0 : -Math.min(24, total / 4);
+  wake();
+  byId("status").textContent = "Cilt " + no + ": " + cilt.ad + " açıldı.";
+}
+
+function scrub(delta) {
+  if (!ready) return;
+  travelling = false;
+  intro = 0;
+  target += delta;
   wake();
 }
-function navigateRecord(row) {
-  const local = row.cilt === cilt.no ? records : atlasRecords.filter(r => r.cilt === row.cilt);
-  if (row.cilt !== cilt.no || switching) switchCilt(row.cilt, local.indexOf(row));
-  else go(local.indexOf(row));
-}
-function readHash() {
-  let id;
-  try { id = decodeURIComponent(location.hash.slice(1)); } catch { return null; }
-  return byFile.get(id) || byTopic.get(id);
-}
-function measureRail() {
-  railBounds = segments.map(b => {
-    const rect = b.getBoundingClientRect();
-    return {left:rect.left, right:rect.right, width:rect.width};
-  });
-}
-function railPick(x, first) {
-  if (!railBounds.length) measureRail();
-  let i = railBounds.findIndex(b => x <= b.right + 1.5);
-  if (i < 0) i = chapters.length - 1;
-  const b = railBounds[i], group = chapters[i];
-  const fraction = Math.max(0, Math.min(.999999, (x - b.left) / b.width));
-  const next = first ? group[0] : group[Math.floor(fraction * group.length)];
-  if (current !== next) go(next, !first);
-}
-function showRailTip(i) {
-  measureRail();
-  const tip = byId("railTip"), row = records[chapters[i][0]];
-  tip.firstElementChild.src = mini(row);
-  tip.lastElementChild.textContent = topics[i].ad;
-  tip.hidden = false;
-  const center = railBounds[i].left - railBounds[0].left + railBounds[i].width / 2;
-  tip.style.left = Math.max(0, Math.min(rail.clientWidth - tip.offsetWidth, center - tip.offsetWidth / 2)) + "px";
-}
-function bindRail() {
-  rail.onpointerdown = e => {
-    if (e.button !== 0 || railDrag || switching) return;
-    measureRail();
-    railDrag = {id:e.pointerId, x:e.clientX, moved:false};
-    rail.setPointerCapture(e.pointerId);
-    byId("railTip").hidden = true;
-  };
-  rail.onpointermove = e => {
-    if (!railDrag || e.pointerId !== railDrag.id) return;
-    if (Math.abs(e.clientX - railDrag.x) > 3) railDrag.moved = true;
-    if (railDrag.moved) railPick(e.clientX, false);
-  };
-  const finishRail = e => {
-    if (!railDrag || e.pointerId !== railDrag.id) return;
-    if (e.type === "pointerup") railPick(e.clientX, !railDrag.moved);
-    railDrag = null;
-    wake();
-  };
-  rail.onpointerup = rail.onpointercancel = rail.onlostpointercapture = finishRail;
-}
-function bindMotion() {
-  stage.onpointerdown = e => {
-    if (!ready || switching || e.button !== 0 || drag) return;
-    const hit = e.target.closest(".item,.mobile-neighbor");
-    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, startX:e.clientX, startY:e.clientY,
-      startAngle:angle, hit:hit ? Number(hit.dataset.index) : null, hero:specimen.contains(e.target), moved:false};
-    stage.setPointerCapture(e.pointerId);
-    clearTimeout(wheelTimer);
-  };
-  stage.onpointermove = e => {
-    if (drag && e.pointerId === drag.id) {
-      if (!drag.moved && Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY) < 4) return;
-      drag.moved = true;
-      if (mobileMode) {
-        travelling = false;
-        target = angle = drag.startAngle + (drag.startX - e.clientX) / (width * .68);
-        wake();
-      } else scrub(((drag.x-e.clientX) + (drag.y-e.clientY)*.45) / 16);
-      drag.x = e.clientX; drag.y = e.clientY;
-    } else if (e.pointerType === "mouse" && !reduced.matches && !narrow.matches) {
-      gallery.style.setProperty("--pan", ((.5-e.clientX/width)*2.5) + "deg");
-      gallery.style.setProperty("--tilt", (60+(e.clientY/height-.5)*2.5) + "deg");
-    }
-  };
-  const finish = e => {
-    if (!drag || drag.id !== e.pointerId) return;
-    const {moved,hit,hero,startAngle} = drag;
-    drag = null;
-    if (moved) {
-      const delta = target - startAngle;
-      if (mobileMode && e.type === "pointerup" && Math.abs(delta) > .23 && Math.abs(delta) < .5)
-        target = startAngle + Math.sign(delta);
-      target = Math.round(target);
-      wake();
-    }
-    else if (e.type === "pointerup") {
-      if (hero) openReader();
-      else if (hit !== null) go(hit);
-    }
-  };
-  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = finish;
-  stage.addEventListener("wheel", e => {
-    if (!ready || indexDialog.open || reader.open || e.ctrlKey) return;
-    e.preventDefault();
-    const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
-    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-    scrub(Math.max(-6, Math.min(6, d*factor/52)));
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => {target = Math.round(target); wake();},100);
-  }, {passive:false});
-}
-function bindKeys() {
-  specimen.onclick = e => {if (e.detail === 0) openReader();};
-  byId("prevPlate").onclick = () => go(current-1);
-  byId("nextPlate").onclick = () => go(current+1);
-  document.addEventListener("keydown", e => {
-    if (!ready || indexDialog.open || reader.open || e.isComposing || e.target.isContentEditable || e.target.closest("input,textarea,select")) return;
-    if (e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
-      e.preventDefault(); openIndexPanel(); return;
-    }
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    const tab = e.target.closest('[role="tab"]');
-    if (tab && ["ArrowLeft","ArrowRight"].includes(e.key)) {
-      const pos = wrap(tabButtons.indexOf(tab) + (e.key === "ArrowLeft" ? -1 : 1), tabButtons.length);
-      tabButtons[pos].focus(); switchCilt(atlasCiltler[pos].no);
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") go(current+(e.key === "ArrowLeft" ? -1 : 1));
-    else if (["PageDown","ArrowDown","PageUp","ArrowUp"].includes(e.key)) {
-      const delta = e.key === "PageDown" || e.key === "ArrowDown" ? 1 : -1;
-      go(chapters[wrap(chapter+delta,chapters.length)][0]);
-    } else if (e.key === "Enter" && !e.target.closest("button")) openReader();
-    else return;
-    e.preventDefault();
-  });
-}
 
-const indexQuery = byId("indexQuery");
-const indexList = byId("indexList");
-const indexTopicRows = [];
-const indexPlateRows = [];
-let indexResults = [];
-let indexActive = -1;
-let indexCloseTimer = 0;
-
-function indexSearchText(value) {
-  return value.toLocaleLowerCase("tr").normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i");
-}
-
-function indexSetActive(next) {
-  if (indexActive >= 0) indexResults[indexActive].button.setAttribute("aria-selected", "false");
-  indexActive = next;
-  if (next < 0) {
-    indexQuery.removeAttribute("aria-activedescendant");
+function togglePin() {
+  if (held !== null) {
+    leaves[held].item.classList.remove("held");
+    held = null;
+    updateSelection(current);
+    byId("status").textContent = "Pim çıkarıldı.";
     return;
   }
-  const button = indexResults[next].button;
-  button.setAttribute("aria-selected", "true");
-  indexQuery.setAttribute("aria-activedescendant", button.id);
-  button.scrollIntoView({ block: "nearest" });
+  held = current;
+  const origin = byId("preview").getBoundingClientRect();
+  leaves[held].item.classList.add("held");
+  byId("pinnedImg").src = full(records[held]);
+  byId("pinnedImg").alt = records[held].baslik;
+  byId("pinnedId").textContent = "SABİT · L." + pad(held + 1);
+  byId("status").textContent = records[held].baslik + " sabitlendi.";
+  const group = chapters[chapter];
+  go(group[(group.indexOf(current) + 1) % group.length]);
+  if (!reduced.matches) {
+    const fixed = byId("pinnedCard");
+    const end = fixed.getBoundingClientRect();
+    const dx = origin.left + origin.width / 2 - end.left - end.width / 2;
+    const dy = origin.top + origin.height / 2 - end.top - end.height / 2;
+    fixed.animate([
+      {transform: "translate(" + dx + "px," + dy + "px) scale(" + origin.width / end.width + ")"},
+      {transform: "none"}
+    ], {duration: 420, easing: "cubic-bezier(.2,.8,.2,1)"});
+    byId("specimen").animate([{opacity: 0, transform: "translateX(18px)"}, {opacity: 1, transform: "none"}], {duration: 430});
+  }
 }
 
-function indexAddResult(parent, entry, isTopic) {
-  const button = element("button", "index-result");
-  button.type = "button";
-  button.id = "index-result-" + indexResults.length;
-  button.dataset.result = indexResults.length;
-  button.dataset.kind = isTopic ? "topic" : "plate";
-  button.dataset.file = entry.row.dosya;
-  button.setAttribute("role", "option");
-  button.setAttribute("aria-selected", "false");
-  button.tabIndex = -1;
+function readingFigure(index, pinned) {
+  const record = records[index];
+  const fig = element("figure");
+  const paper = element("div", "paper");
+  const zoom = element("button");
   const image = element("img");
-  image.alt = "";
-  image.draggable = false;
-  image.loading = "lazy";
-  image.src = mini(entry.row);
-  const label = element("span", "", isTopic ? entry.topic.ad : entry.row.baslik);
-  if (!isTopic) label.append(element("small", "", entry.topic.ad));
-  button.append(image, label);
-  if (isTopic) {
-    button.append(element("small", "index-count", entry.topic.levha));
-    button.title = entry.topic.tam;
-    if (entry.volume.no === cilt.no && entry.topic.kod === topics[chapter]?.kod) {
-      button.setAttribute("aria-current", "true");
-    }
-  }
-  indexResults.push({ button, row: entry.row });
-  parent.append(button);
-}
-
-function renderIndexPanel() {
-  const query = indexSearchText(indexQuery.value.trim());
-  indexQuery.removeAttribute("aria-activedescendant");
-  indexActive = -1;
-  indexResults = [];
-  const fragment = document.createDocumentFragment();
-  if (query.length < 2) {
-    for (const volume of atlasCiltler) {
-      const group = element("div");
-      group.setAttribute("role", "group");
-      group.setAttribute("aria-label", volume.ad);
-      const heading = element("h2", "index-volume");
-      heading.setAttribute("aria-hidden", "true");
-      heading.append(element("small", "", pad(volume.no)), document.createTextNode(volume.ad));
-      group.append(heading);
-      for (const entry of indexTopicRows) {
-        if (entry.volume.no === volume.no) indexAddResult(group, entry, true);
-      }
-      fragment.append(group);
-    }
-  } else {
-    for (const entry of indexTopicRows) {
-      if (entry.search.includes(query)) indexAddResult(fragment, entry, true);
-    }
-    let matches = 0;
-    for (const entry of indexPlateRows) {
-      if (!entry.search.includes(query)) continue;
-      indexAddResult(fragment, entry, false);
-      if (++matches === 40) break;
-    }
-    if (!indexResults.length) fragment.append(element("p", "index-empty", "—"));
-  }
-  indexList.replaceChildren(fragment);
-  indexList.scrollTop = 0;
-}
-
-function closeIndexPanel() {
-  if (!indexDialog.open || indexDialog.classList.contains("index-leaving")) return;
-  indexDialog.classList.add("index-leaving");
-  indexCloseTimer = setTimeout(() => {
-    indexDialog.close();
-    indexDialog.classList.remove("index-leaving");
-  }, reduced.matches ? 1 : 280);
-}
-
-function openIndexPanel() {
-  if (byId("reader").open) return;
-  if (indexDialog.open) {
-    clearTimeout(indexCloseTimer);
-    indexDialog.classList.remove("index-leaving");
-    indexQuery.focus({ preventScroll: true });
-    return;
-  }
-  indexQuery.value = "";
-  renderIndexPanel();
-  indexDialog.showModal();
-  indexQuery.focus({ preventScroll: true });
-  indexList.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "center" });
-}
-
-function indexChoose(index) {
-  if (index < 0 || index >= indexResults.length || indexDialog.classList.contains("index-leaving")) return;
-  closeIndexPanel();
-  navigateRecord(indexResults[index].row);
-}
-
-function bindIndex() {
-  const topicsByCode = new Map();
-  const firstPlates = new Map();
-  for (const row of atlasRecords) {
-    const key = row.cilt + "/" + row.kod;
-    if (!firstPlates.has(key)) firstPlates.set(key, row);
-  }
-  for (const volume of atlasCiltler) {
-    for (const topic of volume.bolumler) {
-      const key = volume.no + "/" + topic.kod;
-      topicsByCode.set(key, topic);
-      indexTopicRows.push({
-        row: firstPlates.get(key), topic, volume,
-        search: indexSearchText(topic.ad + " " + topic.tam)
-      });
-    }
-  }
-  for (const row of atlasRecords) {
-    indexPlateRows.push({
-      row, topic: topicsByCode.get(row.cilt + "/" + row.kod), search: indexSearchText(row.baslik)
-    });
-  }
-  byId("openIndex").addEventListener("click", openIndexPanel);
-  byId("closeIndex").addEventListener("click", closeIndexPanel);
-  indexQuery.addEventListener("input", renderIndexPanel);
-  indexList.addEventListener("click", event => {
-    const button = event.target.closest(".index-result");
-    if (button) indexChoose(Number(button.dataset.result));
-  });
-  indexDialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    closeIndexPanel();
-  });
-  indexDialog.addEventListener("click", event => {
-    if (event.target === indexDialog && event.clientX < indexDialog.getBoundingClientRect().left) closeIndexPanel();
-  });
-  indexDialog.addEventListener("keydown", event => {
-    if (event.target !== indexQuery || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
-    const count = indexResults.length;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (!count) return;
-      const next = event.key === "ArrowDown" ? indexActive + 1 : (indexActive < 0 ? count - 1 : indexActive - 1);
-      indexSetActive((next + count) % count);
-    } else if (event.key === "Enter" && count) {
-      event.preventDefault();
-      const selected = indexResults.findIndex(result => result.button.getAttribute("aria-current") === "true");
-      indexChoose(indexActive >= 0 ? indexActive : (indexQuery.value.trim().length < 2 && selected >= 0 ? selected : 0));
-    }
-  });
-}
-
-// Okuyucu. Kaydırma piksel, ölçek ise levhanın sığdırılmış boyutuna göredir.
-const readerView = byId("readerViewport");
-const readerImage = byId("readerImage");
-const readerStrip = byId("readerStrip");
-const readerPointers = new Map();
-let readerZoom = 1, readerPanX = 0, readerPanY = 0;
-let fitWidth = 1, fitHeight = 1, viewWidth = 1, viewHeight = 1;
-let readerRow = null, stripGroup = null, largeTimer = 0;
-let readerGesture = null, previousTap = null, touchTime = 0;
-let flightImage = null, flightAnimation = null, readerClosing = false;
-
-function clearReaderFlight() {
-  flightAnimation?.cancel();
-  flightAnimation = null;
-  flightImage?.remove();
-  flightImage = null;
-  reader.classList.remove("reader-flying", "reader-leaving");
-  reader.inert = false;
-}
-
-function flyReader(from, to, entering) {
-  clearReaderFlight();
-  const clone = new Image();
-  clone.className = "reader-flight";
-  clone.alt = "";
-  clone.src = readerImage.currentSrc || readerImage.src;
-  Object.assign(clone.style, {
-    left: to.left + "px", top: to.top + "px",
-    width: to.width + "px", height: to.height + "px"
-  });
-  reader.append(clone);
-  reader.classList.add("reader-flying");
-  reader.classList.toggle("reader-leaving", !entering);
-  reader.inert = !entering;
-  flightImage = clone;
-  const start = "translate3d(" + (from.left - to.left) + "px," + (from.top - to.top) +
-    "px,0) scale(" + from.width / to.width + "," + from.height / to.height + ")";
-  const frames = reduced.matches ? [{opacity: entering ? 0 : 1}, {opacity: entering ? 1 : 0}] :
-    [{transform: start}, {transform: "none"}];
-  flightAnimation = clone.animate(frames, {
-    duration: reduced.matches ? 1 : entering ? 420 : 320,
-    easing: "cubic-bezier(.2,.8,.2,1)", fill: "both"
-  });
-  flightAnimation.onfinish = clearReaderFlight;
-}
-
-function updateReaderTransform() {
-  const limitX = Math.max(0, (fitWidth * readerZoom - viewWidth) / 2);
-  const limitY = Math.max(0, (fitHeight * readerZoom - viewHeight) / 2);
-  readerPanX = Math.max(-limitX, Math.min(limitX, readerPanX));
-  readerPanY = Math.max(-limitY, Math.min(limitY, readerPanY));
-  readerImage.style.transform = "translate3d(" + (readerPanX - fitWidth / 2) + "px," +
-    (readerPanY - fitHeight / 2) + "px,0) scale(" + readerZoom + ")";
-  readerView.toggleAttribute("data-zoomed", readerZoom > 1);
-  readerView.dataset.scale = String(readerZoom);
-  byId("readerFit").hidden = readerZoom <= 1;
-  byId("readerZoomOut").disabled = readerZoom <= 1;
-  byId("readerZoomIn").disabled = readerZoom >= 6;
-}
-
-function fitReader(aspect) {
-  if (!reader.open || !readerRow) return;
-  const box = readerView.getBoundingClientRect();
-  viewWidth = Math.max(1, box.width);
-  viewHeight = Math.max(1, box.height);
-  const ratio = aspect || (readerImage.naturalWidth && readerImage.naturalWidth / readerImage.naturalHeight) || fitWidth / fitHeight;
-  fitWidth = Math.min(viewWidth, viewHeight * ratio);
-  fitHeight = fitWidth / ratio;
-  reader.style.setProperty("--reader-letterbox", Math.max(0, (viewHeight - fitHeight) / 2 - 4) + "px");
-  readerImage.style.width = fitWidth + "px";
-  readerImage.style.height = fitHeight + "px";
-  updateReaderTransform();
-}
-
-function zoomReaderTo(value, anchorX, anchorY, newX = anchorX, newY = anchorY) {
-  if (readerClosing) return;
-  const box = readerView.getBoundingClientRect();
-  const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
-  const next = Math.max(1, Math.min(6, value));
-  const factor = next / readerZoom;
-  readerPanX = ((newX ?? cx) - cx) - (((anchorX ?? cx) - cx) - readerPanX) * factor;
-  readerPanY = ((newY ?? cy) - cy) - (((anchorY ?? cy) - cy) - readerPanY) * factor;
-  readerZoom = next;
-  updateReaderTransform();
-}
-
-function turnReader(delta) {
-  if (readerClosing) return;
-  const group = chapters[chapter];
-  go(group[(group.indexOf(current) + delta + group.length) % group.length], true);
-}
-
-function updateReaderStrip() {
-  const group = chapters[chapter];
-  if (stripGroup !== group) {
-    const fragment = document.createDocumentFragment();
-    for (const index of group) {
-      const row = records[index];
-      const button = element("button");
-      button.type = "button";
-      button.setAttribute("aria-label", row.baslik);
-      button.title = row.baslik;
-      const thumb = new Image();
-      thumb.alt = "";
-      thumb.loading = "lazy";
-      thumb.src = mini(row);
-      button.append(thumb);
-      button.onclick = () => { if (!readerClosing) go(index, true); };
-      fragment.append(button);
-    }
-    readerStrip.replaceChildren(fragment);
-    stripGroup = group;
-  }
-  const position = group.indexOf(current);
-  for (let i = 0; i < group.length; i++) {
-    readerStrip.children[i].setAttribute("aria-current", String(i === position));
-  }
-  readerStrip.children[position].scrollIntoView({block: "nearest", inline: "nearest"});
+  image.alt = record.baslik;
+  image.src = mini(record);
+  const big = new Image();
+  big.src = full(record);
+  big.decode().then(() => { image.src = big.src; }).catch(() => { image.src = full(record); });
+  zoom.title = "Büyüt / Sığdır";
+  zoom.setAttribute("aria-label", record.baslik + " · Büyüt");
+  zoom.setAttribute("aria-pressed", "false");
+  const sizeControl = element("button", "size-control", "Büyüt ↗");
+  const resizePaper = () => {
+    const enlarged = paper.classList.toggle("zoom");
+    zoom.setAttribute("aria-pressed", String(enlarged));
+    zoom.setAttribute("aria-label", record.baslik + (enlarged ? " · Sığdır" : " · Büyüt"));
+    sizeControl.textContent = enlarged ? "Sığdır ↙" : "Büyüt ↗";
+    sizeControl.setAttribute("aria-pressed", String(enlarged));
+    paper.scrollTo(0, 0);
+  };
+  zoom.onclick = sizeControl.onclick = resizePaper;
+  zoom.append(image);
+  paper.append(zoom);
+  const caption = element("figcaption");
+  const meta = element("div", "caption-meta");
+  meta.append(element("small", "", (pinned ? "SABİT · " : "") + "CİLT " + pad(cilt.no) + "  /  " + record.konu + "  /  L." + pad(chapters[chapter].indexOf(index) + 1)), sizeControl);
+  caption.append(meta, element("h3", "", record.baslik));
+  if (record.lejant) caption.append(element("p", "", record.lejant));
+  fig.append(paper, caption);
+  return fig;
 }
 
 function renderReader() {
-  if (!reader.open || readerClosing) return;
-  const row = records[current];
-  if (readerRow === row) return;
-  readerRow = row;
-  clearReaderFlight();
-  clearTimeout(largeTimer);
-  readerPointers.clear();
-  previousTap = readerGesture = null;
-  readerZoom = 1;
-  readerPanX = readerPanY = 0;
+  const pair = held !== null && held !== current;
+  const reading = byId("reading");
+  reading.classList.toggle("pair", pair);
+  const figures = pair ? [readingFigure(held, true), readingFigure(current, false)] : [readingFigure(current, false)];
+  reading.replaceChildren(...figures);
+  byId("readerTitle").textContent = pair ? "Yan yana okuma" : topics[chapter].ad;
   const group = chapters[chapter];
-  byId("readerMeta").textContent = topics[chapter].ad + " · " + pad(group.indexOf(current) + 1) + " / " + pad(group.length);
-  byId("readerTitle").textContent = row.baslik;
-  const legend = byId("readerLegend");
-  legend.hidden = !row.lejant;
-  legend.textContent = row.lejant || "";
-  readerImage.alt = row.baslik;
-  readerImage.src = mini(row);
-  updateReaderStrip();
-  const hero = byId("specimen").getBoundingClientRect();
-  fitReader((readerImage.complete && readerImage.naturalWidth / readerImage.naturalHeight) || hero.width / hero.height || 1.85);
-  largeTimer = setTimeout(async () => {
-    const big = new Image();
-    big.src = full(row);
-    try { await big.decode(); } catch { return; }
-    if (reader.open && !readerClosing && row === readerRow) readerImage.src = big.src;
-  }, 160);
+  byId("readerNo").textContent = pad(group.indexOf(current) + 1) + " / " + pad(group.length);
+  for (const thumb of byId("readerStrip").children) {
+    const index = Number(thumb.dataset.index);
+    const on = index === current;
+    thumb.setAttribute("aria-current", String(on));
+    thumb.disabled = pair && index === held;
+    if (on) thumb.scrollIntoView({block: "nearest", inline: "nearest"});
+  }
 }
 
 function openReader() {
-  if (reader.open) return;
-  clearReaderFlight();
-  const from = byId("specimen").getBoundingClientRect();
   go(current, true);
-  readerClosing = false;
-  readerRow = null;
-  reader.showModal();
-  byId("readerClose").focus({preventScroll:true});
+  populateStrip(byId("readerStrip"), true);
   renderReader();
-  const to = readerImage.getBoundingClientRect();
-  document.body.classList.add("reading");
-  reader.classList.add("reader-visible");
-  flyReader(from, to, true);
+  reader.showModal();
+  reader.scrollTop = 0;
 }
 
-function closeReader() {
-  if (!reader.open || readerClosing) return;
-  readerClosing = true;
-  clearTimeout(largeTimer);
-  const from = flightImage?.getBoundingClientRect() || readerImage.getBoundingClientRect();
-  document.body.classList.remove("reading");
-  flyReader(from, byId("specimen").getBoundingClientRect(), false);
-  reader.close();
-  reader.classList.remove("reader-visible");
-  readerPointers.clear();
-  readerGesture = previousTap = readerRow = null;
-  specimen.focus({preventScroll: true});
-  readerClosing = false;
+function turnPage(direction) {
+  if (!reader.open) {
+    go(current + direction);
+    return;
+  }
+  const group = chapters[chapter];
+  const position = group.indexOf(current);
+  let index = wrap(position + direction, group.length);
+  if (group[index] === held) index = wrap(index + direction, group.length);
+  go(group[index]);
 }
 
-function readerPair() {
-  const [a, b] = readerPointers.values();
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
-}
-
-function bindReader() {
-  readerImage.addEventListener("load", () => fitReader());
-  new ResizeObserver(() => fitReader()).observe(readerView);
-  byId("readerPrev").onclick = () => turnReader(-1);
-  byId("readerNext").onclick = () => turnReader(1);
-  byId("readerZoomIn").onclick = () => zoomReaderTo(readerZoom * 1.5);
-  byId("readerZoomOut").onclick = () => zoomReaderTo(readerZoom / 1.5);
-  byId("readerFit").onclick = () => zoomReaderTo(1);
-  byId("readerClose").onclick = closeReader;
-  reader.addEventListener("cancel", event => { event.preventDefault(); closeReader(); });
-  reader.addEventListener("keydown", event => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    switch (event.key) {
-      case "ArrowLeft": turnReader(-1); break;
-      case "ArrowRight": turnReader(1); break;
-      case "+": case "=": zoomReaderTo(readerZoom * 1.5); break;
-      case "-": zoomReaderTo(readerZoom / 1.5); break;
-      case "0": zoomReaderTo(1); break;
-      case "Escape": closeReader(); break;
-      default: return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-  });
-  readerView.addEventListener("wheel", event => {
-    event.preventDefault();
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewHeight : 1;
-    zoomReaderTo(readerZoom * Math.exp(-event.deltaY * unit * .0015), event.clientX, event.clientY);
-  }, {passive: false});
-  readerView.addEventListener("dblclick", event => {
-    if (performance.now() - touchTime < 500) return;
-    zoomReaderTo(readerZoom === 1 ? 2.5 : 1, event.clientX, event.clientY);
-  });
-  readerView.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || readerClosing || readerPointers.size >= 2) return;
-    readerView.setPointerCapture(event.pointerId);
-    readerPointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
-    if (readerPointers.size === 1) {
-      readerGesture = {x: event.clientX, y: event.clientY, start: performance.now(), multi: false, moved: false};
-    } else {
-      readerGesture.multi = true;
-      previousTap = null;
-    }
-  });
-  readerView.addEventListener("pointermove", event => {
-    const last = readerPointers.get(event.pointerId);
-    if (!last) return;
-    const pair = readerPointers.size === 2 ? readerPair() : null;
-    readerPointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
-    if (Math.hypot(event.clientX - readerGesture.x, event.clientY - readerGesture.y) > 10) readerGesture.moved = true;
-    if (pair) {
-      const next = readerPair();
-      if (pair.distance > 1) zoomReaderTo(readerZoom * next.distance / pair.distance, pair.x, pair.y, next.x, next.y);
-    } else if (readerZoom > 1) {
-      readerPanX += event.clientX - last.x;
-      readerPanY += event.clientY - last.y;
-      updateReaderTransform();
-    }
-  });
-  const release = event => {
-    if (!readerPointers.delete(event.pointerId)) return;
-    if (readerPointers.size) return;
-    const gesture = readerGesture;
-    readerGesture = null;
-    if (event.type !== "pointerup" || event.pointerType !== "touch" || gesture.multi) return;
-    const now = performance.now();
-    touchTime = now;
-    const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
-    if (readerZoom === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
-      previousTap = null;
-      turnReader(dx < 0 ? 1 : -1);
-    } else if (!gesture.moved && now - gesture.start < 350) {
-      if (previousTap && now - previousTap.time < 350 && Math.hypot(event.clientX - previousTap.x, event.clientY - previousTap.y) < 30) {
-        zoomReaderTo(readerZoom === 1 ? 2.5 : 1, event.clientX, event.clientY);
-        previousTap = null;
-      } else previousTap = {x: event.clientX, y: event.clientY, time: now};
-    } else previousTap = null;
+function bindControls() {
+  byId("read").onclick = byId("specimen").onclick = openReader;
+  byId("pin").onclick = byId("pinnedCard").onclick = togglePin;
+  byId("openIndex").onclick = () => {
+    indexDialog.showModal();
+    indexButtons.get(topics[chapter].kod)?.scrollIntoView({block: "center"});
   };
-  readerView.addEventListener("pointerup", release);
-  readerView.addEventListener("pointercancel", release);
-  readerView.addEventListener("lostpointercapture", release);
+  byId("prevTopic").onclick = () => go(chapters[wrap(chapter - 1, topics.length)][0]);
+  byId("nextTopic").onclick = () => go(chapters[wrap(chapter + 1, topics.length)][0]);
+  byId("prevPlate").onclick = () => turnPage(-1);
+  byId("nextPlate").onclick = () => turnPage(1);
+  document.querySelectorAll("[data-close]").forEach(btn => { btn.onclick = () => btn.closest("dialog").close(); });
+  document.querySelectorAll("dialog").forEach(dialog => {
+    dialog.addEventListener("click", e => {
+      const r = dialog.getBoundingClientRect();
+      if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dialog.close();
+    });
+  });
+  document.addEventListener("keydown", e => {
+    if (!ready || indexDialog.open || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      turnPage(e.key === "ArrowLeft" ? -1 : 1);
+    }
+  });
+}
+
+function bindMotion() {
+  stage.addEventListener("pointerdown", e => {
+    if (!ready || e.button !== 0 || e.target.closest("button") || drag) return;
+    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, startX:e.clientX, startY:e.clientY, hit:hitAt(e.clientX, e.clientY), moved:false};
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener("pointermove", e => {
+    if (drag && e.pointerId === drag.id) {
+      if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
+      drag.moved = true;
+      scrub(((drag.x - e.clientX) + (drag.y - e.clientY) * .45) / (narrow.matches ? 11 : 16));
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      setHover(null);
+    } else if (e.pointerType === "mouse") {
+      pointer = {x:e.clientX, y:e.clientY};
+      const rect = stage.getBoundingClientRect();
+      pan = (0.5 - (e.clientX - rect.left) / rect.width) * 3;
+      tiltOffset = ((e.clientY - rect.top) / rect.height - .5) * 3;
+      if (!reduced.matches) {
+        gallery.style.setProperty("--pan", pan + "deg");
+        gallery.style.setProperty("--tilt", (60 + tiltOffset) + "deg");
+      }
+      setHover(hitAt(e.clientX, e.clientY));
+    }
+  });
+  const finish = e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const {hit, moved} = drag;
+    drag = null;
+    if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
+    if (e.type === "pointerup" && !moved && hit !== null) go(hit);
+    else if (moved) { target = Math.round(target); wake(); }
+  };
+  stage.addEventListener("pointerup", finish);
+  stage.addEventListener("pointercancel", finish);
+  stage.addEventListener("pointerleave", () => {pointer = null;setHover(null);});
+  window.addEventListener("wheel", e => {
+    if (e.ctrlKey || !ready || reader.open || indexDialog.open) return;
+    if (!stage.contains(e.target)) return;
+    e.preventDefault();
+    const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+    const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    scrub(Math.max(-6, Math.min(6, delta * factor / 52)));
+  }, {passive:false});
+  const cursor = byId("cursor");
+  window.addEventListener("pointermove", e => {
+    if (!fine.matches || e.pointerType !== "mouse") return;
+    cursor.style.transform = "translate3d(" + (e.clientX - 4.5) + "px," + (e.clientY - 4.5) + "px,0)";
+    document.body.classList.add("pointer");
+  }, {passive:true});
+  document.documentElement.addEventListener("pointerleave", () => document.body.classList.remove("pointer"));
 }
 
 async function initialize() {
-  buildTabs();
-  bindIndex(); bindReader(); bindRail(); bindMotion(); bindKeys();
-  const initial = readHash() || atlasRecords[0];
-  installVolume(initial.cilt, atlasRecords.filter(row => row.cilt === initial.cilt).indexOf(initial));
-  intro = reduced.matches || mobileMode ? 0 : -45;
+  buildCiltTabs();
+  buildIndex();
+  setCilt(1);
+  updateSelection(0);
+  bindControls();
+  bindMotion();
   layout();
-  const sceneObserver = new ResizeObserver(layout);
-  sceneObserver.observe(stage);
-  sceneObserver.observe(document.querySelector(".controls"));
-  sceneObserver.observe(document.querySelector(".topic-dock"));
-  window.addEventListener("hashchange", () => {
-    const row = readHash();
-    if (row) navigateRecord(row);
-  });
-  reduced.addEventListener("change", () => {
-    gallery.style.removeProperty("--pan");
-    gallery.style.removeProperty("--tilt");
-    if (reduced.matches) { ringEffect?.finish(); intro = 0; wake(); }
-  });
+  new ResizeObserver(layout).observe(stage);
   await Promise.race([
-    Promise.allSettled([...shown].slice(0,40).map(i => leaves[i].image.decode())),
-    new Promise(done => setTimeout(done,1500))
+    Promise.allSettled(leaves.map(leaf => leaf.image.decode())),
+    new Promise(r => setTimeout(r, 3500))
   ]);
-  ready = true;
+  paint();
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
   document.body.classList.add("ready");
-  if (!reduced.matches) {
-    if (!mobileMode) ringTransition({transform:"scale(.35)",opacity:0},{transform:"scale(1)",opacity:1},1100);
-    specimen.animate([{transform:"scale(.96)",opacity:0},{transform:"scale(1)",opacity:1}],
-      {delay:200,duration:520,easing:"cubic-bezier(.16,1,.3,1)",fill:"backwards"});
-  }
+  ready = true;
+  intro = reduced.matches ? 0 : -Math.min(60, total / 3);
   wake();
-  setTimeout(() => document.querySelector(".loader")?.remove(),260);
+  setTimeout(() => document.querySelector(".loader")?.remove(), 360);
 }
 
 initialize();

@@ -2,80 +2,70 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0C1F2D">
-  <title>Dahiliye Atlası</title>
+  <title>Dahiliye Atlası · İNCİDAĞI Tıp Çalışma Materyalleri</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&amp;family=Roboto+Mono:wght@500&amp;family=Roboto+Slab:wght@700&amp;display=swap" rel="stylesheet">
-  <link rel="icon" href="data:,">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@400;500;700&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script defer src="atlas-data.js"></script>
   <script defer src="script.js"></script>
 </head>
 <body>
+  <header class="mast">
+    <div class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="ad">İNCİDAĞI<small>Tıp Çalışma Materyalleri</small></span></div>
+    <div class="mast-right"><span class="totals" id="totals"></span><button class="index-button" id="openIndex"><span class="list-icon" aria-hidden="true">☷</span> Konu dizini</button></div>
+  </header>
+  <nav class="ciltler" aria-label="Ciltler"><div class="cilt-tabs" id="ciltTabs" role="tablist"></div></nav>
   <main>
-    <div class="stage" id="stage" aria-label="Levha halkası">
-      <div class="ring-frame"><div class="ring-motion" id="ringMotion">
-        <div class="space"><div class="gallery" id="gallery" aria-hidden="true"></div></div>
-      </div></div>
-      <div class="hero"><button id="specimen" aria-haspopup="dialog" aria-label="Levhayı aç">
-        <img id="preview" alt="" draggable="false"><img id="previewBack" alt="" aria-hidden="true" draggable="false">
-      </button></div>
-    </div>
-    <header class="controls">
-      <div class="volumes">
-        <div id="ciltTabs" role="tablist" aria-label="Ciltler"></div>
-        <h1 id="ciltAd"></h1>
+    <section class="exhibit" aria-labelledby="atlasTitle">
+      <div class="editorial">
+        <div class="kicker"><span class="dash"></span> GÖRSEL ARŞİV · <span id="ciltNo"></span></div>
+        <h1 id="atlasTitle">Dahiliye<br><em>Atlası</em></h1>
+        <div class="cilt-ad" id="ciltAd"></div>
+        <div class="selection">
+          <div class="kicker secondary" id="topicNo"></div>
+          <h2 id="topicTitle"></h2>
+          <div class="actions"><button class="read" id="read">Levhayı aç <span aria-hidden="true">↗</span></button>
+          <button class="pin" id="pin" aria-pressed="false"><span class="pin-icon" aria-hidden="true"></span><span id="pinLabel">Sabitle</span></button></div>
+        </div>
       </div>
-      <button id="openIndex" aria-label="Konular" aria-haspopup="dialog"><i class="search-icon" aria-hidden="true"></i><span>Konular</span></button>
-    </header>
-    <nav class="topic-dock" aria-label="Konu ve levha seçimi">
-      <div class="rail-heading">
-        <h2 id="topicTitle"></h2><span class="mono" id="plateNo"></span>
-        <div class="arrows"><button class="round" id="prevPlate" aria-label="Önceki levha">‹</button><button class="round" id="nextPlate" aria-label="Sonraki levha">›</button></div>
+      <div class="instrument" id="instrument" aria-label="Döner atlas halkası">
+        <div class="instrument-meta"><span>ATLAS HALKASI</span><span id="plateNo"></span></div>
+        <div class="stage" id="stage">
+          <div class="axis axis-x"></div><div class="axis axis-y"></div>
+          <div class="engraving" id="engraving"></div>
+          <div class="space"><div id="gallery" class="gallery" aria-hidden="true"></div></div>
+          <div class="lightbox" id="lightbox">
+            <button class="specimen pinned" id="pinnedCard" hidden aria-label="Sabit levhayı bırak"><img id="pinnedImg" alt=""><small id="pinnedId"></small></button>
+            <button class="specimen" id="specimen" aria-label="Seçili levhayı aç"><img id="preview" alt=""><small id="previewId"></small></button>
+          </div>
+        </div>
+        <div class="legend"><span class="cross" aria-hidden="true">+</span><span id="legend">Çevirmek için kaydır veya sürükle</span><span class="cross" aria-hidden="true">+</span></div>
       </div>
-      <div id="rail" aria-label="Konular"></div>
-      <div id="railTip" hidden aria-hidden="true"><img alt=""><span></span></div>
-    </nav>
+    </section>
+    <section class="folio" aria-labelledby="folioTitle">
+      <div class="folio-heading"><div class="folio-label"><span class="serial" id="folioNo"></span><h2 id="folioTitle"></h2></div>
+      <div class="topic-controls"><button id="prevTopic" aria-label="Önceki konu">←</button><span id="topicCount"></span><button id="nextTopic" aria-label="Sonraki konu">→</button></div></div>
+      <div class="strip" id="strip"></div>
+    </section>
   </main>
-  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
-  <div class="loader" aria-hidden="true"><i></i></div>
-  <dialog id="indexDialog" aria-label="Konular">
-  <div class="index-head">
-    <input id="indexQuery" type="text" role="combobox" aria-label="Ara" placeholder="Ara"
-      autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
-      aria-autocomplete="list" aria-expanded="true" aria-controls="indexList">
-    <button type="button" id="closeIndex" aria-label="Konuları kapat">×</button>
-  </div>
-  <div id="indexList" class="index-list" role="listbox" aria-label="Konular ve levhalar"></div>
-</dialog>
-
-<dialog id="reader" aria-labelledby="readerTitle">
-  <div class="reader-tools">
-    <button id="readerZoomOut" type="button" aria-label="Uzaklaştır" title="Uzaklaştır (−)">−</button>
-    <button id="readerZoomIn" type="button" aria-label="Yakınlaştır" title="Yakınlaştır (+)">+</button>
-    <button id="readerFit" type="button" aria-label="Ekrana sığdır" title="Ekrana sığdır (0)" hidden>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>
-    </button>
-    <button id="readerClose" type="button" aria-label="Okuyucuyu kapat" title="Kapat (Esc)">×</button>
-  </div>
-  <div id="readerViewport">
-    <img id="readerImage" alt="" draggable="false" decoding="async">
-  </div>
-  <div class="reader-arrows">
-    <button id="readerPrev" type="button" aria-label="Önceki levha">‹</button>
-    <button id="readerNext" type="button" aria-label="Sonraki levha">›</button>
-  </div>
-  <div class="reader-info">
-    <div class="reader-caption">
-      <div id="readerMeta"></div>
-      <h2 id="readerTitle"></h2>
-      <p id="readerLegend" hidden></p>
-    </div>
-    <div id="readerStrip" aria-label="Konunun levhaları" role="group"></div>
-  </div>
-</dialog>
-
+  <footer class="imza"><span>BAŞARI DOKTORU · İNCİDAĞI TIP ÇALIŞMA MATERYALLERİ</span><span id="imzaSayi"></span></footer>
+  <dialog id="indexDialog" aria-labelledby="indexTitle">
+    <div class="dialog-top"><h2 id="indexTitle">Konu dizini</h2><button class="close" aria-label="Dizini kapat" data-close>×</button></div>
+    <div class="index-list" id="indexList"></div>
+  </dialog>
+  <dialog id="reader" aria-labelledby="readerTitle">
+    <div class="reader-head"><div><div class="kicker">İNCİDAĞI</div><h2 id="readerTitle">Levha okuması</h2></div>
+      <div class="reader-strip" id="readerStrip" role="group" aria-label="Konu levhaları"></div>
+      <button class="close" aria-label="Okumayı kapat" data-close autofocus>×</button></div>
+    <div class="reading" id="reading"></div>
+    <div class="reader-foot"><button id="prevPlate">← Önceki levha</button><span id="readerNo"></span><button id="nextPlate">Sonraki levha →</button></div>
+  </dialog>
+  <div class="cursor" id="cursor" aria-hidden="true"></div>
+  <div class="loader" role="status"><span>İNCİDAĞI</span><small>Atlas açılıyor</small></div>
+  <p class="sr-only" role="status" id="status"></p>
 </body>
 </html>
+
